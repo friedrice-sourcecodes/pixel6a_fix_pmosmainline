@@ -26,4 +26,7 @@ algorithms:
                 -0.12065, -0.56643,  1.68708 ]
   - Adjust:
   - Agc:
+      maxAnalogueGain: 4.0
+      maxFrameDuration: 66667
+      longFrameGain: 2.0
 ...

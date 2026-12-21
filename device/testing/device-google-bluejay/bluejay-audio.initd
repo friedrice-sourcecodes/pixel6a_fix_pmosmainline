@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+description="Initialize Bluejay AoC and ALSA routes"
+
+depend() {
+	need dev
+	after modules udev
+	before display-manager
+}
+
+start() {
+	ebegin "Initialize Bluejay AoC audio"
+	export BLUEJAY_SPEAKER_CAL
+	/usr/libexec/bluejay-audio
+	eend $?
+}
+
+stop() {
+	rm -f /run/bluejay-speaker-ready
+	return 0
+}

@@ -1,0 +1,26 @@
+--- a/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
++++ b/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
+@@ -36,3 +36,23 @@
+ 	fts,x-max = <1080>;
+ 	fts,y-max = <2400>;
+ };
++
++/*
++ * Bluejay and Oriole share the CS35L41 SPI wiring in Google's
++ * gs101-raviole-audio.dtsi. Use Bluejay AoC identity and tuning names.
++ */
++#include "gs101-oriole-audio.dtsi"
++
++&aoc {
++	aoc-board-cfg = "b3";
++	aoc-board-id = <0x20501>;
++	aoc-board-rev = <0x10000>;
++};
++
++&cs35l41_l {
++	cirrus,subsystem-id = "google-bluejay";
++};
++
++&cs35l41_r {
++	cirrus,subsystem-id = "google-bluejay";
++};

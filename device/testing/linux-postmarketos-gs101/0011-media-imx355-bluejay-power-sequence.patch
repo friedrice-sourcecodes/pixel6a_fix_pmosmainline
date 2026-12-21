@@ -1,0 +1,79 @@
+--- a/drivers/media/i2c/imx355.c
++++ b/drivers/media/i2c/imx355.c
+@@ -1019,11 +1019,66 @@
+ 	.init_state = imx355_entity_init_state,
+ };
+ 
++/* Bluejay's stock sequence enables LDO15, LDO2 and LDO5 before
++ * releasing reset and enabling MCLK. The supply names map to the
++ * imx355 table as dovdd, avdd and dvdd respectively.
++ */
++static int imx355_bluejay_power_on(struct imx355 *imx355)
++{
++	static const unsigned int order[] = { 2, 0, 1 };
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < ARRAY_SIZE(order); i++) {
++		ret = regulator_enable(imx355->supplies[order[i]].consumer);
++		if (ret)
++			goto disable_supplies;
++		usleep_range(1000, 2000);
++	}
++
++	gpiod_set_value_cansleep(imx355->reset_gpio, 0);
++	usleep_range(1000, 2000);
++	ret = clk_prepare_enable(imx355->clk);
++	if (ret) {
++		gpiod_set_value_cansleep(imx355->reset_gpio, 1);
++		goto disable_supplies;
++	}
++	usleep_range(1000, 2000);
++	return 0;
++
++disable_supplies:
++	while (i) {
++		regulator_disable(imx355->supplies[order[--i]].consumer);
++		usleep_range(1000, 2000);
++	}
++	return ret;
++}
++
++static void imx355_bluejay_power_off(struct imx355 *imx355)
++{
++	static const unsigned int order[] = { 1, 0, 2 };
++	unsigned int i;
++
++	clk_disable_unprepare(imx355->clk);
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(imx355->reset_gpio, 1);
++	usleep_range(1000, 2000);
++	for (i = 0; i < ARRAY_SIZE(order); i++) {
++		regulator_disable(imx355->supplies[order[i]].consumer);
++		usleep_range(1000, 2000);
++	}
++}
++
+ static int imx355_power_off(struct device *dev)
+ {
+ 	struct i2c_client *client = container_of(dev, struct i2c_client, dev);
+ 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
+ 	struct imx355 *imx355 = to_imx355(sd);
++
++	if (of_machine_is_compatible("google,gs101-bluejay")) {
++		imx355_bluejay_power_off(imx355);
++		return 0;
++	}
+ 
+ 	gpiod_set_value_cansleep(imx355->reset_gpio, 1);
+ 	pinctrl_pm_select_sleep_state(dev);
+@@ -1040,6 +1095,9 @@
+ 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
+ 	struct imx355 *imx355 = to_imx355(sd);
+ 	int i, ret;
++
++	if (of_machine_is_compatible("google,gs101-bluejay"))
++		return imx355_bluejay_power_on(imx355);
+ 
+ 	/*
+ 	 * REA (Android LWIS oriole): regulators first, THEN MCLK, then reset -

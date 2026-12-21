@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Toggle Bluejay Automatic Brightness
+Name[ko]=Bluejay 자동 밝기 전환
+Exec=/usr/libexec/bluejay-display-policy --toggle-brightness
+Icon=display-brightness
+Terminal=false
+Categories=Settings;HardwareSettings;

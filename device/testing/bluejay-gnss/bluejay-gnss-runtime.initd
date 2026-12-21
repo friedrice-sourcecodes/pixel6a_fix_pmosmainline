@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
+description="Bluejay GNSS Android runtime and GeoClue bridge"
+command=/usr/libexec/bluejay-gnss-runtime
+command_background=true
+pidfile=/run/bluejay-gnss-runtime.pid
+
+depend() {
+    need localmount
+    before geoclue
+}
+
+start_pre() {
+    [ -x /var/lib/bluejay-gnss/android/vendor/bin/gnss-bridge ] || {
+        eerror "Private GNSS runtime has not been provisioned"
+        return 1
+    }
+}
+
+# The runtime execs unshare, so matching the original executable fails.
+stop() {
+    ebegin "Stopping bluejay-gnss-runtime"
+    start-stop-daemon --stop --pidfile "$pidfile" --retry TERM/10/KILL/5
+    eend $?
+}

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Camera
+Name[ko]=카메라
+Exec=env -u DISPLAY -u XAUTHORITY QT_QPA_PLATFORM=wayland LIBCAMERA_SOFTISP_MODE=cpu /usr/bin/plasma-camera
+Icon=camera-photo
+Terminal=false
+Categories=Graphics;Photography;Qt;KDE;
+StartupNotify=true

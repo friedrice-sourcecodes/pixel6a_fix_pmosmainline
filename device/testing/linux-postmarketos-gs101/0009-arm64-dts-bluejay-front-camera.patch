@@ -1,0 +1,165 @@
+--- a/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
++++ b/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
+@@ -177,3 +177,5 @@
+ 		/delete-property/ vbus-supply;
+ 	};
+ };
++
++#include "gs101-bluejay-camera.dtsi"
+--- /dev/null
++++ b/arch/arm64/boot/dts/exynos/google/gs101-bluejay-camera.dtsi
+@@ -0,0 +1,154 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Bluejay front camera. Verify the CSI link on hardware before enabling
++ * additional sensors. Power rails follow Google's Bluejay camera DTS. */
++#include <dt-bindings/gpio/gpio.h>
++
++&s2mpg11 {
++    s2mpg11_gpio: gpio {
++        compatible = "samsung,s2mpg11-gpio";
++        gpio-controller;
++        #gpio-cells = <2>;
++    };
++    regulators {
++        bluejay_cam_ldo15: ldo15s {
++            regulator-name = "bluejay_cam_ldo15";
++            regulator-min-microvolt = <1800000>;
++            regulator-max-microvolt = <1800000>;
++        };
++    };
++};
++
++&usi7 {
++    samsung,mode = <USI_MODE_I2C>;
++    status = "okay";
++};
++
++&hsi2c_7 {
++    status = "okay";
++    clock-frequency = <370000>;
++    bluejay_camera_pmic: pmic@75 {
++        compatible = "dlg,slg51000";
++        reg = <0x75>;
++        dlg,buck-gpios = <&s2mpg11_gpio 3 GPIO_ACTIVE_HIGH>;
++        dlg,bb-gpios = <&s2mpg11_gpio 1 GPIO_ACTIVE_HIGH>;
++        dlg,cs-gpios = <&s2mpg11_gpio 0 GPIO_ACTIVE_HIGH>;
++        dlg,reg-init-cells = <2>;
++        dlg,reg-init = <0x2000 0x78>, <0x2300 0xaf>,
++                       <0x2700 0xa0>, <0x3100 0xaa>;
++        regulators {
++            bluejay_cam_avdd: ldo2 {
++                regulator-name = "bluejay_cam_avdd";
++                regulator-min-microvolt = <2400000>;
++                regulator-max-microvolt = <3600000>;
++            };
++            bluejay_cam_dvdd: ldo5 {
++                regulator-name = "bluejay_cam_dvdd";
++                regulator-min-microvolt = <400000>;
++                regulator-max-microvolt = <1200000>;
++            };
++        };
++    };
++};
++
++&usi2 {
++    samsung,mode = <USI_MODE_I2C>;
++    status = "okay";
++};
++
++&hsi2c_2 {
++    status = "okay";
++    clock-frequency = <370000>;
++    pinctrl-names = "default";
++    pinctrl-0 = <&hsi2c2_bus &sensor_mclk2_fn>;
++
++    imx355: sensor@1a {
++        compatible = "sony,imx355";
++        reg = <0x1a>;
++        clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK1>;
++        assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK1>;
++        assigned-clock-rates = <24000000>;
++        reset-gpios = <&gpp4 2 GPIO_ACTIVE_LOW>;
++        avdd-supply = <&bluejay_cam_avdd>;
++        dvdd-supply = <&bluejay_cam_dvdd>;
++        dovdd-supply = <&bluejay_cam_ldo15>;
++        orientation = <0>;
++        rotation = <270>;
++        port {
++            imx355_ep: endpoint {
++                data-lanes = <1 2 3 4>;
++                link-frequencies = /bits/ 64 <368640000>;
++            };
++        };
++    };
++};
++
++&soc {
++	csis: csis@1a440000 {
++		compatible = "google,gs101-csis";
++		reg = <0x1a440000 0x1000>, <0x1a450000 0x1000>,
++		      <0x1a460000 0x1000>, <0x1a470000 0x1000>,
++		      <0x1a480000 0x1000>, <0x1a490000 0x1000>,
++		      <0x1a4a0000 0x1000>, <0x1a4b0000 0x1000>,
++		      <0x1a4f0000 0x10000>, <0x1a420000 0x1000>,
++		      <0x1a4c0000 0x100>, <0x1a4d0000 0x10000>,
++		      <0x1a400000 0x2000>,
++		      <0x1a510000 0x10000>, <0x1a520000 0x3000>;
++		reg-names = "link0", "link1", "link2", "link3",
++			    "link4", "link5", "link6", "link7",
++			    "phy", "sysreg", "ebuf", "dma", "cmu",
++			    "sysmmu", "s2mpu";
++		interrupts = <GIC_SPI 294 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 295 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 297 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 298 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 299 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 301 IRQ_TYPE_LEVEL_HIGH 0>,
++			     /* CSIS-WDMA 0..3 (Android: csis-dma0..3) */
++			     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 303 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 304 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 305 IRQ_TYPE_LEVEL_HIGH 0>;
++		power-domains = <&pd_csis>;
++		clocks = <&cmu_top CLK_GOUT_CMU_CSIS_BUS>,
++			 <&cmu_top CLK_MOUT_CMU_CSIS_BUS>,
++			 <&cmu_top CLK_DOUT_CMU_CSIS_BUS>,
++			 <&cmu_top CLK_FOUT_SHARED3_PLL>,
++			 <&cmu_top CLK_DOUT_CMU_SHARED0_DIV4>,
++			 <&cmu_top CLK_DOUT_CMU_SHARED1_DIV4>,
++			 <&cmu_top CLK_DOUT_CMU_SHARED2_DIV2>,
++			 <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>;
++		clock-names = "bus", "bus_mux", "bus_div", "shared3",
++			      "shared0_div4", "shared1_div4", "shared2_div2",
++			      "dvfs";
++		/*
++		 * Android: CSIS bus in the DVFS domain CAM (ECT), level per
++		 * stream via the ACPM clock "dvfs" (firmware sets voltage,
++		 * mux and divider). The reset default /6 (66.56 MHz) is
++		 * too slow for the data path (K.3 r125); until the first stream
++		 * the boot level NM of VDD_INT (PLL_SHARED2_DIV2 / 1).
++		 */
++		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CSIS_BUS>;
++		assigned-clock-rates = <399360000>;
++		samsung,pmu-syscon = <&pmu_system_controller>;
++		/* Front link 4 follows Oriole routing and requires Bluejay validation. */
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			port@4 {
++				reg = <4>;
++
++				csis_in4: endpoint {
++					remote-endpoint = <&imx355_ep>;
++					data-lanes = <1 2 3 4>;
++				};
++			};
++		};
++	};
++};
++
++&imx355_ep {
++    remote-endpoint = <&csis_in4>;
++};

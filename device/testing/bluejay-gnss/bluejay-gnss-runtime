@@ -1,0 +1,198 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Adapted from Oriole GNSS chain. Run only in a private mount namespace.
+set -eu
+R=/var/lib/bluejay-gnss/android
+P=/var/lib/bluejay-gnss/props.default
+D=/run/bluejay-gnss
+L=${BLUEJAY_GNSS_TOOLS:-/usr/libexec}
+if [ "${1:-}" != inside ]; then
+    [ "$(id -u)" -eq 0 ] || exit 1
+    [ -x "$R/vendor/bin/gnss-bridge" ] && [ -r "$P" ] || {
+        echo "bluejay-gnss: private runtime missing" >&2
+        exit 1
+    }
+    exec unshare --mount --propagation private --fork --kill-child=TERM "$0" inside
+fi
+umask 077
+install -d -m 0750 -o root -g geoclue "$D"
+rm -f "$D/lhd-ready" "$D/logdw" "$D/nmea.fifo" "$D/nmea.sock" "$D/engine-status" "$D/signal-status"
+mkfifo -m 0600 "$D/nmea.fifo"
+mount -t tmpfs -o mode=755 tmpfs "$R/dev"
+for n in null zero full random urandom ttyBCM bbd_control bbd_patch bbd_pwrstat bbd_sensor; do
+    [ -c "/dev/$n" ] || { echo "bluejay-gnss: missing /dev/$n" >&2; exit 1; }
+    : > "$R/dev/$n"
+    mount --bind "/dev/$n" "$R/dev/$n"
+done
+# Android's service manager uses KernelLogger. Keep its writes in the
+# isolated device tree instead of writing to the host kernel log.
+: > "$R/dev/kmsg"
+if [ "${BLUEJAY_GNSS_DEBUG:-0}" = 1 ]; then
+    : > "$D/kmsg"
+    mount --bind "$D/kmsg" "$R/dev/kmsg"
+fi
+mkdir -p "$R/dev/socket" "$R/dev/pts" "$R/dev/binderfs"
+# Prefer private Binder contexts where binderfs is available. Older kernels
+# can use the existing devices if no process currently has them open.
+binder_mode=${BLUEJAY_GNSS_BINDER:-auto}
+if [ "$binder_mode" = auto ]; then
+    if grep -q '[[:space:]]binder$' /proc/filesystems; then
+        binder_mode=binderfs
+    else
+        binder_mode=static
+    fi
+fi
+case "$binder_mode" in
+    binderfs)
+        mount -t binder binder "$R/dev/binderfs"
+        chroot "$R" /vendor/bin/bluejay-binderfs-create
+        for n in binder hwbinder vndbinder; do ln -s "binderfs/$n" "$R/dev/$n"; done
+        ;;
+    static)
+        # Check device numbers, including descriptors opened through aliases.
+        python3 - <<'PYB'
+import os
+import stat
+import sys
+
+devices = set()
+for name in ("binder", "hwbinder", "vndbinder"):
+    path = "/dev/" + name
+    try:
+        info = os.stat(path)
+    except OSError as exc:
+        sys.exit(f"bluejay-gnss: {path}: {exc}")
+    if not stat.S_ISCHR(info.st_mode):
+        sys.exit(f"bluejay-gnss: {path} is not a character device")
+    devices.add(info.st_rdev)
+for proc in os.scandir("/proc"):
+    if not proc.name.isdecimal():
+        continue
+    try:
+        with os.scandir(proc.path + "/fd") as descriptors:
+            for fd in descriptors:
+                try:
+                    info = os.stat(fd.path)
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+                if stat.S_ISCHR(info.st_mode) and info.st_rdev in devices:
+                    sys.exit("bluejay-gnss: Binder device already open")
+    except (FileNotFoundError, ProcessLookupError):
+        continue
+    except OSError as exc:
+        sys.exit(f"bluejay-gnss: cannot inspect Binder users: {exc}")
+PYB
+        for n in binder hwbinder vndbinder; do
+            : > "$R/dev/$n"
+            mount --bind "/dev/$n" "$R/dev/$n"
+        done
+        ;;
+    *) echo "bluejay-gnss: unknown Binder mode" >&2; exit 1 ;;
+esac
+mount --bind /dev/pts "$R/dev/pts"
+mount -t proc proc "$R/proc"
+mount --bind /sys "$R/sys"
+mount -o remount,bind,ro "$R/sys"
+# A nonrecursive bind of /sys omits the separate selinuxfs mount.
+mount --bind /sys/fs/selinux "$R/sys/fs/selinux"
+mount -o remount,bind,ro "$R/sys/fs/selinux"
+mount --bind /sys/bus/spi/devices/spi0.0/nstandby "$R/sys/bus/spi/devices/spi0.0/nstandby"
+mount -t tmpfs -o mode=755 tmpfs "$R/data"
+mkdir -p "$R/data/props" "$R/data/vendor/gps"
+G=$R/data/vendor/gps
+mkfifo -m 0600 "$G/glgpsctrl" "$G/nmea_out"
+# Supply an optional locally provisioned orbit file to the vendor engine.
+# Keep it read only and outside the temporary Android data directory.
+LTO=/var/lib/bluejay-gnss/assistance/lto2.dat
+if [ -s "$LTO" ]; then
+    : > "$R/data/vendor/gps/lto2.dat"
+    mount --bind "$LTO" "$R/data/vendor/gps/lto2.dat"
+    mount -o remount,bind,ro "$R/data/vendor/gps/lto2.dat"
+fi
+while IFS= read -r line; do
+    key=${line%%=*}
+    case "$key" in ''|*/*|*[!a-zA-Z0-9._-]*) exit 1 ;; esac
+    printf %s "${line#*=}" > "$R/data/props/$key"
+done < "$P"
+PIDS=
+# Diagnostic output is opt-in and kept in the root-only runtime directory.
+err() {
+    if [ "${BLUEJAY_GNSS_DEBUG:-0}" = 1 ]; then echo "$D/$1.err"; else echo /dev/null; fi
+}
+cleanup() {
+    trap - EXIT TERM INT
+    if [ -p "$G/glgpsctrl" ]; then
+        timeout 3 sh -c 'printf "%s\r\n" "$1" > "$2"' _ \
+            '$pglirm,stop,bluejay' "$G/glgpsctrl" 2>/dev/null || :
+        sleep 1
+    fi
+    for p in $PIDS; do kill -TERM "$p" 2>/dev/null || :; done
+    sleep 1
+    for p in $PIDS; do kill -KILL "$p" 2>/dev/null || :; done
+    wait 2>/dev/null || :
+    rm -f "$D/lhd-ready" "$D/logdw" "$D/nmea.fifo" "$D/nmea.sock" "$D/engine-status" "$D/signal-status"
+}
+trap cleanup EXIT
+trap 'exit 0' TERM INT
+"$L/bluejay-gnss-nmea" &
+PIDS="$PIDS $!"
+"$L/bluejay-gnss-logdw" "$R/dev/socket/logdw" "$D/lhd-ready" "$D/nmea.fifo" &
+PIDS="$PIDS $!"
+i=0
+while [ ! -S "$R/dev/socket/logdw" ] && [ "$i" -lt 40 ]; do sleep 0.25; i=$((i+1)); done
+[ -S "$R/dev/socket/logdw" ] || exit 1
+c() {
+    exec setpriv --bounding-set=-sys_admin,-sys_rawio,-mknod,-sys_module,-sys_boot,-sys_ptrace,-sys_time,-mac_admin,-mac_override \
+        --inh-caps=-all chroot "$R" /vendor/bin/env -i PATH=/vendor/bin:/system/bin \
+        LD_PRELOAD=/vendor/lib64/libbluejay-property-bridge.so:/vendor/lib64/libselinux-path.so:/vendor/lib64/libprop.so GNSS_SUPL=off "$@"
+}
+# Vendor programs may print location data. Do not send their output to logs.
+manager_env=/vendor/lib64/libbluejay-service-policy.so:/vendor/lib64/libbluejay-property-bridge.so:/vendor/lib64/libselinux-path.so:/vendor/lib64/libprop.so
+c /vendor/bin/env LD_PRELOAD="$manager_env" /system/bin/servicemanager >/dev/null 2>"$(err servicemanager)" &
+SM=$!
+PIDS="$PIDS $SM"
+sleep 1
+c /vendor/bin/env LD_PRELOAD="$manager_env" /vendor/bin/vndservicemanager /dev/vndbinder >/dev/null 2>"$(err vndservicemanager)" &
+VND=$!
+PIDS="$PIDS $!"
+sleep 1
+c /vendor/bin/fake-sensorservice >/dev/null 2>"$(err fake-sensorservice)" &
+SENSOR=$!
+PIDS="$PIDS $!"
+c /vendor/bin/hw/lhd /vendor/etc/gnss/lhd.conf >/dev/null 2>"$(err lhd)" &
+LHD=$!
+PIDS="$PIDS $!"
+# lhd and gpsd initialize their IPC asynchronously. A ready log is
+# optional with stock logging disabled.
+sleep 3
+for name in SM VND SENSOR LHD; do
+    eval "p=\$$name"
+    kill -0 "$p" 2>/dev/null || { echo "bluejay-gnss: $name exited" >&2; exit 1; }
+done
+c /vendor/bin/preload-exec /vendor/lib64/libgnss-shim.so:/vendor/lib64/libbluejay-property-bridge.so:/vendor/lib64/libselinux-path.so:/vendor/lib64/libprop.so \
+    /vendor/bin/hw/gpsd -c /vendor/etc/gnss/gps.xml >/dev/null 2>"$(err gpsd)" &
+GPSD=$!
+PIDS="$PIDS $!"
+# NMEA is forwarded by logdw. Drain the vendor FIFO as well.
+cat "$G/nmea_out" >/dev/null &
+PIDS="$PIDS $!"
+gnss_control() {
+    timeout 5 sh -c 'printf "%s\r\n" "$1" > "$2"' _ "$1" "$G/glgpsctrl"
+}
+sleep 2
+utc_ms=$(python3 -c 'import time; print(time.time_ns() // 1000000)')
+gnss_control "\$pglirm,ref_time,utc,$utc_ms,unc_ms,5000" || \
+    echo "bluejay-gnss: time aiding timed out" >&2
+sleep 1
+gnss_control '$pglirm,req_pos,bluejay,period,1000' || {
+    echo "bluejay-gnss: position request timed out" >&2
+    exit 1
+}
+echo "bluejay-gnss: continuous position requested" >&2
+while :; do
+    for name in SM VND SENSOR LHD GPSD; do
+        eval "p=\$$name"
+        kill -0 "$p" 2>/dev/null || { echo "bluejay-gnss: $name exited" >&2; exit 1; }
+    done
+    sleep 1
+done

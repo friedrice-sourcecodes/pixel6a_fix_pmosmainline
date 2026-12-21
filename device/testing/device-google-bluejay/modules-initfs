@@ -10,3 +10,8 @@
 ufs-exynos
 dm-mod
 simplefb
+
+# ACPM mailbox must be available before display power suppliers probe.
+exynos-mailbox
+clk-acpm
+gs101-drm

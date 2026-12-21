@@ -1,0 +1,2 @@
+# Optional override for the factory calibration copied from persist/audio/speaker.cal.
+BLUEJAY_SPEAKER_CAL="/var/lib/bluejay/speaker.cal"

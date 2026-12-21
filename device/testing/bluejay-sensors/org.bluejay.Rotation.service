@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.bluejay.Rotation
+Exec=/usr/libexec/bluejay-rotation

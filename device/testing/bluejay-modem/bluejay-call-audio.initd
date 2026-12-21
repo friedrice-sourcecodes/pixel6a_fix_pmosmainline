@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="Bluejay call audio routing"
+command=/usr/bin/python3
+command_args="/usr/lib/oriole-modem/call_audio.py service"
+command_background=true
+pidfile=/run/bluejay-call-audio.pid
+output_log=/var/log/bluejay-call-audio.log
+error_log=/var/log/bluejay-call-audio.log
+depend() {
+    need dbus bluejay-audio bluejay-modem
+}
+start_pre() {
+    install -d -m 700 /run/oriole-call-audio /var/lib/oriole-call-audio
+}

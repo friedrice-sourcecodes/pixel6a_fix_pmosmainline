@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Bluejay Display Policy
+Exec=/usr/libexec/bluejay-display-policy
+Terminal=false
+X-KDE-autostart-phase=2
+NoDisplay=true

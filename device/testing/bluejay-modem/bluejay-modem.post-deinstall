@@ -1,0 +1,12 @@
+#!/bin/sh
+rc-update del bluejay-call-audio default 2>/dev/null || :
+rc-update del bluejay-modem default 2>/dev/null || :
+S=/usr/share/dbus-1/system-services/org.freedesktop.ModemManager1.service
+if [ -e "$S.disabled-bluejay" ] && [ ! -e "$S" ]; then
+    mv "$S.disabled-bluejay" "$S"
+    dbus-send --system --type=method_call --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || :
+fi
+if [ -e /var/lib/bluejay-modem/restore-modemmanager ]; then
+    rc-update add modemmanager default || :
+    rm -f /var/lib/bluejay-modem/restore-modemmanager
+fi

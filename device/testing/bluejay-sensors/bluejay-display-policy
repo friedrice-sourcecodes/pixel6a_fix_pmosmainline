@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Use the call proximity sensor to request Plasma display power changes."""
+import fcntl
+import configparser
+import math
+import sys
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+from gi.repository import Gio, GLib
+
+SENSOR = "net.hadess.SensorProxy"
+SENSOR_PATH = "/net/hadess/SensorProxy"
+CALL = "org.oriole.Call"
+CALL_PATH = "/org/oriole/Call"
+
+def main():
+    config = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+    disabled = config / "bluejay-auto-brightness-disabled"
+    settings = config / "bluejay-display.conf"
+
+    def brightness_enabled():
+        parser = configparser.ConfigParser(interpolation=None)
+        try:
+            parser.read(settings)
+            return parser.getboolean("Bluejay", "automaticBrightness")
+        except (configparser.Error, ValueError, OSError):
+            return not disabled.exists()
+
+    def set_brightness_enabled(enabled):
+        config.mkdir(parents=True, exist_ok=True)
+        temp = settings.with_suffix(".tmp.%d" % os.getpid())
+        temp.write_text("[Bluejay]\nautomaticBrightness=%s\n" % str(enabled).lower())
+        temp.replace(settings)
+        sync_brightness_marker(enabled)
+
+    def sync_brightness_marker(enabled):
+        if enabled and disabled.exists():
+            disabled.unlink()
+        elif not enabled and not disabled.exists():
+            config.mkdir(parents=True, exist_ok=True)
+            disabled.touch()
+
+    if sys.argv[1:] == ["--toggle-brightness"]:
+        enabled = not brightness_enabled()
+        set_brightness_enabled(enabled)
+        message = "자동 밝기 켜짐" if enabled else "자동 밝기 꺼짐"
+        try:
+            subprocess.run(["notify-send", "Bluejay", message], timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return
+    if not settings.exists():
+        set_brightness_enabled(not disabled.exists())
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid()))
+    os.environ.setdefault("XDG_RUNTIME_DIR", str(runtime))
+    if "WAYLAND_DISPLAY" not in os.environ:
+        sockets = [p for p in runtime.glob("wayland-*") if p.is_socket()]
+        if sockets:
+            os.environ["WAYLAND_DISPLAY"] = sockets[0].name
+    lock = (runtime / "bluejay-display-policy.lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    owner = session.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                              "org.freedesktop.DBus", "RequestName",
+                              GLib.Variant("(su)", ("org.bluejay.DisplayPolicy", 4)),
+                              None, Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
+    if owner != 1:
+        return
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    claimed = False
+    blanked = False
+    shade = None
+    cached_output = None
+    output_checked = 0.0
+    marker = config / "bluejay-auto-brightness-managed"
+    light_claimed = False
+    light_samples = []
+    light_checked = 0.0
+    last_target = None
+    light_errors = 0
+    light_status = None
+
+    def report_light(status):
+        nonlocal light_status
+        if status != light_status:
+            print("Automatic brightness:", status, flush=True)
+            light_status = status
+
+    def call(name, path, iface, method, args=None):
+        return bus.call_sync(name, path, iface, method, args, None,
+                             Gio.DBusCallFlags.NONE, 2000, None).unpack()
+
+    def doctor(*args):
+        return subprocess.run(["kscreen-doctor", *args], capture_output=True,
+                              text=True, timeout=5)
+
+    def phone_output():
+        r = doctor("-j")
+        if r.returncode:
+            return None
+        outputs = [o for o in json.loads(r.stdout).get("outputs", []) if o.get("enabled")]
+        return outputs[0] if len(outputs) == 1 and outputs[0].get("name") == "Unknown-1" else None
+
+    def power(on):
+        return doctor("--dpms", "on" if on else "off").returncode == 0
+
+    def release():
+        nonlocal claimed
+        if claimed:
+            try:
+                call(SENSOR, SENSOR_PATH, SENSOR, "ReleaseProximity")
+            except GLib.Error:
+                pass
+            claimed = False
+
+    def light_update(output, sleeping):
+        nonlocal light_claimed, light_samples, light_checked, last_target, light_errors
+        if not output or disabled.exists():
+            if light_claimed:
+                try:
+                    call(SENSOR, SENSOR_PATH, SENSOR, "ReleaseLight")
+                except GLib.Error:
+                    pass
+                light_claimed = False
+            light_samples = []
+            last_target = None
+            return
+        if not marker.exists():
+            # This service supplies the brightness curve through KScreen.
+            r = doctor("output.%s.autoBrightness.disable" % output["id"])
+            if r.returncode:
+                return
+            config.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+        if time.monotonic() - light_checked < 3:
+            return
+        light_checked = time.monotonic()
+        try:
+            if not light_claimed:
+                call(SENSOR, SENSOR_PATH, SENSOR, "ClaimLight")
+                light_claimed = True
+            lux = call(SENSOR, SENSOR_PATH, "org.freedesktop.DBus.Properties", "Get",
+                       GLib.Variant("(ss)", (SENSOR, "LightLevel")))[0]
+            if not isinstance(lux, (int, float)) or not math.isfinite(lux) or lux < 0:
+                return
+            light_errors = 0
+            light_samples = (light_samples + [lux])[-3:]
+            smooth = sum(light_samples) / len(light_samples)
+            target = round(min(95, max(12, 15 + 20 * math.log10(smooth + 1))))
+            if not sleeping and (last_target is None or abs(target - last_target) >= 3):
+                r = doctor("output.%s.brightness.%d" % (output["id"], target))
+                if r.returncode == 0:
+                    last_target = target
+                    report_light("active, brightness %d%%" % target)
+                else:
+                    report_light("KScreen rejected brightness")
+        except (GLib.Error, OSError, subprocess.SubprocessError) as error:
+            report_light("waiting for sensor: " + str(error))
+            # The first reading arrives after ClaimLight returns.
+            light_errors += 1
+            if light_errors >= 5:
+                if light_claimed:
+                    try:
+                        call(SENSOR, SENSOR_PATH, SENSOR, "ReleaseLight")
+                    except GLib.Error:
+                        pass
+                light_claimed = False
+                light_samples = []
+                light_errors = 0
+
+    def restore_screen():
+        nonlocal blanked, shade
+        if blanked:
+            power(True)
+            blanked = False
+        if shade is not None:
+            shade.terminate()
+            shade = None
+
+    def poll():
+        nonlocal claimed, blanked, shade, cached_output, output_checked
+        near = False
+        try:
+            sync_brightness_marker(brightness_enabled())
+            if time.monotonic() - output_checked > 10:
+                cached_output = phone_output()
+                output_checked = time.monotonic()
+            output = cached_output
+            light_update(output, blanked)
+            active, speaker, _ = call(CALL, CALL_PATH, CALL, "State")
+            route = call(CALL, CALL_PATH, CALL, "Output")[0] if active else ""
+            if output and active and not speaker and route == "earpiece":
+                if not claimed:
+                    call(SENSOR, SENSOR_PATH, SENSOR, "ClaimProximity")
+                    claimed = True
+                near = call(SENSOR, SENSOR_PATH, "org.freedesktop.DBus.Properties", "Get",
+                            GLib.Variant("(ss)", (SENSOR, "ProximityNear")))[0]
+            else:
+                release()
+            if near:
+                if shade is None or shade.poll() is not None:
+                    shade = subprocess.Popen(["/usr/libexec/bluejay-screen-shade"],
+                                             env={**os.environ, "GDK_BACKEND": "wayland"})
+                if not blanked:
+                    print("Call proximity: near, blanking screen", flush=True)
+                    power(False)
+                    blanked = True
+            elif blanked or shade is not None:
+                print("Call proximity: far, restoring screen", flush=True)
+                restore_screen()
+        except (GLib.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            release()
+            try:
+                restore_screen()
+            except (OSError, subprocess.SubprocessError):
+                pass
+        return GLib.SOURCE_CONTINUE
+
+    def shutdown(*_args):
+        release()
+        if light_claimed:
+            try:
+                call(SENSOR, SENSOR_PATH, SENSOR, "ReleaseLight")
+            except GLib.Error:
+                pass
+        try:
+            restore_screen()
+        except (OSError, subprocess.SubprocessError):
+            pass
+        loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    import signal
+    loop = GLib.MainLoop()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, shutdown)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, shutdown)
+    GLib.timeout_add(750, poll)
+    loop.run()
+
+if __name__ == "__main__":
+    main()

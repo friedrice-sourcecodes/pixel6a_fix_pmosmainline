@@ -122,3 +122,17 @@ ENV/
 
 # child pipeline
 .ci/build-jobs.yaml
+
+# Private Bluejay firmware and local build state
+/device/testing/firmware-google-bluejay-*/*.bin
+/device/testing/firmware-google-bluejay-*/*.wmfw
+/device/testing/firmware-google-bluejay-*/*.ko
+/device/testing/firmware-google-bluejay-*/*.cal
+/device/testing/firmware-google-bluejay-*/*.blob
+/device/testing/firmware-google-bluejay-*/BCM.hcd
+/.bluejay/
+/private/
+/outputs/
+/temp/mesa/*.tar.*
+__pycache__/
+*.pyc

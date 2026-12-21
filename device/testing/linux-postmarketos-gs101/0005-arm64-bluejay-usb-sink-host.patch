@@ -1,0 +1,34 @@
+--- a/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
++++ b/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
+@@ -133,3 +133,18 @@
+ 		monitored-battery = <&bluejay_battery>;
+ 	};
+ };
++
++/*
++ * Google's Bluejay Type-C DTS disables MAX20339. Do not bind the
++ * Oriole external-boost regulator on this board. Sink mode and USB
++ * data-role swaps do not require sourcing VBUS from the phone.
++ */
++&usb_otg_vbus {
++	status = "disabled";
++};
++
++&hsi2c_12 {
++	usb-typec@25 {
++		/delete-property/ vbus-supply;
++	};
++};
+--- a/drivers/usb/typec/tcpm/tcpci_maxim_core.c
++++ b/drivers/usb/typec/tcpm/tcpci_maxim_core.c
+@@ -229,6 +229,10 @@
+ 	}
+ 
+ 	max_bc12_set_senke(chip, sink);
++
++	/* A sink or a data-role swap need not acquire a source regulator. */
++	if (!source && IS_ERR_OR_NULL(chip->vbus_reg))
++		return 1;
+ 
+ 	ret = get_vbus_regulator_handle(chip);
+ 	if (ret) {

@@ -1,0 +1,139 @@
+--- a/src/oriole-modem
++++ b/src/oriole-modem
+@@ -291,6 +291,78 @@
+ 
+ 
+ # ---- D-Bus ----
++
++def send_at_sms(number, body, report):
++    """Single-part UCS2 text-mode fallback. Never retry after Ctrl-Z."""
++    if not re.fullmatch(r"\+?[0-9]{3,20}", number) or len(body.encode("utf-16-be")) > 140:
++        return "unsupported"
++    if not AT_LOCK.acquire(blocking=False):
++        return "busy"
++    fd = None
++    restore = []
++    submitted = False
++    finished = False
++    import select
++
++    def exchange(command, timeout=8, prompt=False, raw=False):
++        os.write(fd, command if raw else command.encode("ascii") + b"\r")
++        buf, end = b"", time.monotonic() + timeout
++        while time.monotonic() < end:
++            if select.select([fd], [], [], 0.2)[0]:
++                buf += os.read(fd, 4096)
++                if prompt and b">" in buf:
++                    return buf
++                if re.search(rb"\r\n(?:OK|ERROR|\+CM[ES] ERROR[^\r]*)\r\n", buf):
++                    return buf
++        return b""
++
++    def ok(reply):
++        return bool(re.search(rb"\r\nOK\r\n", reply))
++
++    try:
++        fd = os.open(AT_CHANNEL, os.O_RDWR | os.O_NONBLOCK)
++        while select.select([fd], [], [], 0.02)[0]:
++            os.read(fd, 4096)
++        charset = re.search(rb'\+CSCS: *"([A-Za-z0-9_-]+)"', exchange("AT+CSCS?"))
++        params = re.search(rb'\+CSMP: *([0-9, ]+)', exchange("AT+CSMP?"))
++        mode = re.search(rb'\+CMGF: *([01])', exchange("AT+CMGF?"))
++        if not charset or not params or not mode:
++            return "unsupported"
++        restore = ["AT+CMGF=" + mode[1].decode(), "AT+CSMP=" + params[1].decode(),
++                   'AT+CSCS="' + charset[1].decode() + '"']
++        if not ok(exchange("AT+CMGF=1")) or not ok(exchange('AT+CSCS="UCS2"')) or not ok(exchange("AT+CSMP=%d,255,0,8" % (49 if report else 17))):
++            return "unsupported"
++        addr = number.encode("utf-16-be").hex().upper()
++        toa = 145 if number.startswith("+") else 129
++        reply = exchange(f'AT+CMGS="{addr}",{toa}', prompt=True)
++        if b">" not in reply:
++            return "failed"
++        # The modem receives hexadecimal UCS2 in text mode.
++        data = body.encode("utf-16-be").hex().upper().encode("ascii") + b"\x1a"
++        submitted = True
++        reply = exchange(data, timeout=90, raw=True)
++        finished = bool(reply)
++        reference = re.search(rb"\+CMGS: *(\d+)", reply)
++        if ok(reply) and reference:
++            return "sent:%d" % int(reference[1])
++        if re.search(rb"\r\n(?:ERROR|\+CM[ES] ERROR[^\r]*)\r\n", reply):
++            return "failed"
++        return "unknown"
++    except OSError:
++        return "unknown" if submitted else "failed"
++    finally:
++        if fd is not None:
++            try:
++                if not submitted:
++                    os.write(fd, b"\x1b")
++                if not submitted or finished:
++                    for command in restore:
++                        exchange(command)
++            except OSError:
++                pass
++            os.close(fd)
++        AT_LOCK.release()
++
+ 
+ class Bus:
+     """Objects with the interfaces from ModemManager's XML, including the ObjectManager"""
+@@ -1486,12 +1558,26 @@
+     def m_Sms_Store(self, path, s):
+         return None
+ 
++    def at_sms_request(self, number, body, report):
++        def start(advance):
++            def work():
++                try:
++                    result = send_at_sms(number, body, report)
++                except (ValueError, UnicodeError):
++                    result = "unsupported"
++                GLib.idle_add(lambda: (advance(result), False)[1])
++            threading.Thread(target=work, daemon=True).start()
++        return start
++
+     def m_Sms_Send(self, path):
+         self.need_sim()
+         g = lambda n: self.bus.get(path, "Sms", n)  # noqa: E731
++        if self.sms[path].get("uncertain"):
++            raise ModemError("Core.Failed", "Previous submission may have succeeded; check delivery before creating another message")
+         if g("PduType") != 2 or g("State") not in (0, 1):
+             raise ModemError("Core.WrongState", "already sent or received")
+         self.bus.set(path, "Sms", State=4)
++        completed = 0
+         try:
+             # without an SMS center the modem reports "sent", but the SMS is lost
+             e, z = yield self.channel.ask(0x108)
+@@ -1542,13 +1628,29 @@
+                 reason = struct.unpack_from("<I", r, 249)[0]
+                 if reason:
+                     log("SMS rejected over %s (reason %d)" % (route, reason))
++                    # LG U+ LTE may reject the SIT submission while the modem's
++                    # text-mode SMS interface can select its provisioned route.
++                    # Only retry a single part after an explicit rejection.
++                    if route == "CS" and reason == 111 and self.net.get("plmn") == "45006" and len(parts) == 1:
++                        result = yield self.at_sms_request(g("Number"), g("Text"), g("DeliveryReportRequest"))
++                        log("SMS AT fallback: %s" % result)
++                        if result == "unknown":
++                            raise ModemError("Core.Failed", "SMS submission status unknown; check delivery before retrying")
++                        if result.startswith("sent:"):
++                            self.sms[path]["ref"] = int(result.split(":", 1)[1])
++                            self.bus.set(path, "Sms", State=5, MessageReference=self.sms[path]["ref"])
++                            log("SMS sent via AT")
++                            return
+                     raise ModemError("MobileEquipment.Unknown", "SMS rejected (reason %d)" % reason)
+                 log("SMS submitted over %s; delivery report requested: %s" % (route, g("DeliveryReportRequest")))
++                completed += 1
+                 self.sms[path]["ref"] = r[0] if r else 0
+                 self.bus.set(path, "Sms", MessageReference=self.sms[path]["ref"])
+             self.bus.set(path, "Sms", State=5)
+             log("SMS sent")
+-        except Exception:
++        except Exception as error:
++            if completed or "status unknown" in str(error):
++                self.sms[path]["uncertain"] = True
+             self.bus.set(path, "Sms", State=0)
+             raise
+ 

@@ -1,0 +1,39 @@
+--- a/src/oriole-modem
++++ b/src/oriole-modem
+@@ -1487,7 +1487,9 @@
+             e, z = yield self.channel.ask(0x108)
+             if e != 0 or len(z) < 3 or not 2 <= z[0] <= 12:
+                 raise ModemError("Core.Failed", "no SMS center in the SIM")
+-            for p in sms.write(g("Number"), g("Text"), time.time_ns() // 1000000 & 255, g("DeliveryReportRequest")):
++            parts = list(sms.write(g("Number"), g("Text"), time.time_ns() // 1000000 & 255, g("DeliveryReportRequest")))
++            for index, p in enumerate(parts):
++                more = index + 1 < len(parts)
+                 d = bytearray(0x10F)
+                 d[13:14 + z[0]] = z[:1 + z[0]]
+                 d[26] = len(p)
+@@ -1496,7 +1498,12 @@
+                 route = "CS"
+                 if self.ims_state == "on":
+                     route = "IMS"
+-                    e, r = yield self.channel.ask(ims.SMS_SEND, bytes(d[13:]) + b"\0\0", 60)
++                    e, r = yield self.channel.ask(ims.SMS_SEND_MORE if more else ims.SMS_SEND, bytes(d[13:]) + b"\0\0", 60)
++                    if e is None:
++                        log("SMS IMS submission timed out; delivery unknown")
++                        raise ModemError("Core.Failed", "SMS submission status unknown; check delivery before retrying")
++                    if e != 0:
++                        log("SMS IMS request failed (RIL error %s); trying CS" % e)
+                     if e == 0:
+                         if len(r) < 253:
+                             raise ModemError("Core.Failed", "SMS submission status unknown; check delivery before retrying")
+@@ -1506,7 +1513,10 @@
+                             e = -1
+                 if e != 0:
+                     route = "CS"
+-                    e, r = yield self.channel.ask(0x100, bytes(d[12:]), 60)
++                    e, r = yield self.channel.ask(0x101 if more else 0x100, bytes(d[12:]), 60)
++                if e is None:
++                    log("SMS CS submission timed out; delivery unknown")
++                    raise ModemError("Core.Failed", "SMS submission status unknown; check delivery before retrying")
+                 if e != 0:
+                     raise ModemError("MobileEquipment.Unknown", "SMS not sent (error %s)" % e)
+                 if len(r) < 253:

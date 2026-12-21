@@ -1,0 +1,236 @@
+--- a/cs40l26.h
++++ b/cs40l26.h
+@@ -47,7 +47,8 @@
+ #endif
+ 
+ #include "cl_dsp.h"
+-#include "../../../gs-google/drivers/soc/google/vh/kernel/systrace.h"
++#define ATRACE_BEGIN(name) do { } while (0)
++#define ATRACE_END() do { } while (0)
+ 
+ #define CS40L26_FIRSTREG				0x0
+ #define CS40L26_LASTREG					0x3C7DFE8
+--- a/cs40l26-i2c.c
++++ b/cs40l26-i2c.c
+@@ -30,8 +30,7 @@
+ };
+ MODULE_DEVICE_TABLE(of, cs40l26_of_match);
+ 
+-static int cs40l26_i2c_probe(struct i2c_client *client,
+-		const struct i2c_device_id *id)
++static int cs40l26_i2c_probe(struct i2c_client *client)
+ {
+ 	int ret;
+ 	struct cs40l26_private *cs40l26;
+@@ -66,11 +65,11 @@
+ #endif
+ }
+ 
+-static int cs40l26_i2c_remove(struct i2c_client *client)
++static void cs40l26_i2c_remove(struct i2c_client *client)
+ {
+ 	struct cs40l26_private *cs40l26 = i2c_get_clientdata(client);
+ 
+-	return cs40l26_remove(cs40l26);
++	cs40l26_remove(cs40l26);
+ }
+ 
+ static struct i2c_driver cs40l26_i2c_driver = {
+--- a/cs40l26-codec.c
++++ b/cs40l26-codec.c
+@@ -288,7 +288,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	int ret;
+ 	u32 val;
+@@ -323,7 +323,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 
+ 	mutex_lock(&cs40l26->lock);
+@@ -342,7 +342,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 
+ 	mutex_lock(&cs40l26->lock);
+@@ -361,7 +361,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -398,9 +398,9 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_dapm_context *dapm =
+-	snd_soc_component_get_dapm(snd_soc_kcontrol_component(kcontrol));
+-	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_to_dapm(snd_soc_dapm_kcontrol_to_component(kcontrol));
++	struct cs40l26_codec *codec =
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -435,7 +435,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -472,9 +472,9 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_dapm_context *dapm =
+-	snd_soc_component_get_dapm(snd_soc_kcontrol_component(kcontrol));
+-	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_to_dapm(snd_soc_dapm_kcontrol_to_component(kcontrol));
++	struct cs40l26_codec *codec =
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -507,7 +507,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 
+ 	ucontrol->value.enumerated.item[0] = codec->tuning;
+ 
+@@ -518,7 +518,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 
+ 	if (ucontrol->value.enumerated.item[0] == codec->tuning)
+@@ -545,7 +545,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -579,9 +579,9 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_dapm_context *dapm =
+-	snd_soc_component_get_dapm(snd_soc_kcontrol_component(kcontrol));
+-	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_to_dapm(snd_soc_dapm_kcontrol_to_component(kcontrol));
++	struct cs40l26_codec *codec =
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -622,7 +622,7 @@
+ 	struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec = snd_soc_component_get_drvdata(
+-		snd_soc_kcontrol_component(kcontrol));
++		snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 
+ 	dev_dbg(codec->dev, "%s: 0: %ld->%d, 1: %ld->%d\n", __func__,
+ 		ucontrol->value.integer.value[0], codec->tdm_slot[0],
+@@ -638,7 +638,7 @@
+ 	struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec = snd_soc_component_get_drvdata(
+-		snd_soc_kcontrol_component(kcontrol));
++		snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 
+ 	dev_dbg(codec->dev, "%s: 0: %d->%ld, 1: %d->%ld\n", __func__,
+ 		codec->tdm_slot[0], ucontrol->value.integer.value[0],
+@@ -655,7 +655,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -689,9 +689,9 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_dapm_context *dapm =
+-	snd_soc_component_get_dapm(snd_soc_kcontrol_component(kcontrol));
+-	struct cs40l26_codec *codec =
+-	snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++	snd_soc_component_to_dapm(snd_soc_dapm_kcontrol_to_component(kcontrol));
++	struct cs40l26_codec *codec =
++	snd_soc_component_get_drvdata(snd_soc_dapm_kcontrol_to_component(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -816,7 +816,7 @@
+ 	struct cs40l26_codec *codec =
+ 			snd_soc_component_get_drvdata(codec_dai->component);
+ 
+-	if ((fmt & SND_SOC_DAIFMT_MASTER_MASK) != SND_SOC_DAIFMT_CBS_CFS) {
++	if ((fmt & SND_SOC_DAIFMT_MASTER_MASK) != SND_SOC_DAIFMT_CBC_CFC) {
+ 		dev_err(codec->dev, "Device can not be master\n");
+ 		return -EINVAL;
+ 	}
+@@ -986,7 +986,7 @@
+ 			.formats = CS40L26_FORMATS,
+ 		},
+ 		.ops = &cs40l26_dai_ops,
+-		.symmetric_rates = 1,
++		.symmetric_rate = 1,
+ 	},
+ };
+ 
+@@ -1054,15 +1054,13 @@
+ 	return ret;
+ }
+ 
+-static int cs40l26_codec_driver_remove(struct platform_device *pdev)
++static void cs40l26_codec_driver_remove(struct platform_device *pdev)
+ {
+ 	struct cs40l26_codec *codec = dev_get_drvdata(&pdev->dev);
+ 
+ 	pm_runtime_disable(codec->dev);
+ 
+ 	snd_soc_unregister_component(codec->dev);
+-
+-	return 0;
+ }
+ 
+ static struct platform_driver cs40l26_codec_driver = {
+--- /dev/null
++++ b/Kbuild
+@@ -0,0 +1,7 @@
++# Google CS40L26 external modules for Bluejay.
++ccflags-y += -DCONFIG_GOOG_CUST=1 -DCONFIG_INPUT_CS40L26_ATTR_UNDER_BUS
++obj-m += cl_dsp_core.o cs40l26_core.o cs40l26_i2c.o snd_soc_cs40l26.o
++cl_dsp_core-y := cl_dsp.o cl_dsp-debugfs.o
++cs40l26_core-y := cs40l26.o cs40l26-tables.o cs40l26-sysfs.o cs40l26-debugfs.o
++cs40l26_i2c-y := cs40l26-i2c.o
++snd_soc_cs40l26-y := cs40l26-codec.o

@@ -1,0 +1,28 @@
+--- a/src/oriole-modem
++++ b/src/oriole-modem
+@@ -944,6 +944,11 @@
+         if len(d) < 8:
+             return
+         status = struct.unpack_from("<H", d, 6)[0]
++        mask = struct.unpack_from("<I", d, 2)[0]
++        indication = (d[0], d[1], mask, status)
++        if indication != getattr(self, "ims_last_indication", None):
++            log("IMS registration: state %d, feature %d, mask 0x%08x, status %d" % indication)
++            self.ims_last_indication = indication
+         if d[0] in (2, 3):
+             if self.ims_state != "on":
+                 log("IMS: registered%s, capabilities %d" % (" (restricted)" if d[0] == 3 else "", d[1]))
+@@ -1217,7 +1222,12 @@
+         try:
+             with open(path, "rb") as f:
+                 b = f.read()
+-            m = sms.read(b[10:10 + b[9]])
++            pdu = b[10:10 + b[9]]
++            try:
++                m = sms.read(pdu)
++            except (ValueError, IndexError):
++                # Some IMS indications contain a TPDU without an SMSC prefix.
++                m = sms.read(pdu, with_smsc=False)
+         except (OSError, ValueError, IndexError) as e:
+             log("SMS not readable (%s), kept in %s" % (e, os.path.basename(path)))
+             return

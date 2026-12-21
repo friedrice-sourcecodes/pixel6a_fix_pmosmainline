@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+description="Bluejay AoC sensor proxy"
+command=/usr/lib/bluejay-sensors/bluejay-sensors
+command_background=true
+pidfile=/run/bluejay-sensors.pid
+output_log=/var/log/bluejay-sensors.log
+error_log=/var/log/bluejay-sensors.log
+export SENSOR_REGISTRY=/var/lib/bluejay-sensors/registry
+export SENSOR_CALIBRATION=/var/lib/bluejay-sensors/calibration
+depend() {
+	need dbus bluejay-audio
+	before display-manager
+}
+start_pre() {
+	/usr/libexec/bluejay-sensors-prepare
+}

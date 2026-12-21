@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bluejay Light Monitor
+Name[ko]=Bluejay 조도 센서
+Exec=/usr/libexec/bluejay-light-monitor
+Icon=weather-clear
+Terminal=false
+Categories=System;Monitor;

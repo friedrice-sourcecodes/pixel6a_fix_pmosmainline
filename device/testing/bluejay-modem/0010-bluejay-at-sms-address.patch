@@ -1,0 +1,42 @@
+--- a/src/oriole-modem
++++ b/src/oriole-modem
+@@ -332,11 +332,18 @@
+                    'AT+CSCS="' + charset[1].decode() + '"']
+         if not ok(exchange("AT+CMGF=1")) or not ok(exchange('AT+CSCS="UCS2"')) or not ok(exchange("AT+CSMP=%d,255,0,8" % (49 if report else 17))):
+             return "unsupported"
+-        addr = number.encode("utf-16-be").hex().upper()
++        # This CP accepts the destination as ordinary dial digits even when
++        # the message body uses UCS2. Hex-encoding the address yields a
++        # transient prompt followed by ERROR on this modem.
+         toa = 145 if number.startswith("+") else 129
+-        reply = exchange(f'AT+CMGS="{addr}",{toa}', prompt=True)
+-        if b">" not in reply:
++        reply = exchange(f'AT+CMGS="{number}",{toa}', prompt=True)
++        if b">" not in reply or b"ERROR" in reply:
+             return "failed"
++        # Some firmware returns an error just after the prompt.
++        if select.select([fd], [], [], 0.4)[0]:
++            extra = os.read(fd, 4096)
++            if b"ERROR" in extra or b"OK" in extra:
++                return "failed"
+         # The modem receives hexadecimal UCS2 in text mode.
+         data = body.encode("utf-16-be").hex().upper().encode("ascii") + b"\x1a"
+         submitted = True
+@@ -353,11 +360,13 @@
+     finally:
+         if fd is not None:
+             try:
+-                if not submitted:
++                if not submitted or not finished:
+                     os.write(fd, b"\x1b")
+-                if not submitted or finished:
+-                    for command in restore:
+-                        exchange(command)
++                    time.sleep(0.2)
++                    while select.select([fd], [], [], 0.05)[0]:
++                        os.read(fd, 4096)
++                for command in restore:
++                    exchange(command)
+             except OSError:
+                 pass
+             os.close(fd)

@@ -1,0 +1,59 @@
+# The group tag is just to easily find this APKBUILD by some scripts for automation
+# group=kde-applications
+maintainer="team/kde <bribbers@disroot.org>"
+pkgname=kclock
+pkgver=26.08.3
+pkgrel=1
+pkgdesc="Clock app for Plasma Mobile"
+url="https://invent.kde.org/utilities/kclock"
+# armhf blocked by qt6-qtdeclarative
+# x86 broken
+arch="all !armhf !x86"
+license="LicenseRef-KDE-Accepted-GPL"
+depends="
+	kirigami-addons
+	kirigami
+	"
+makedepends="
+	extra-cmake-modules
+	kconfig-dev
+	kcoreaddons-dev
+	kdbusaddons-dev
+	ki18n-dev
+	kirigami-addons-dev
+	kirigami-dev
+	knotifications-dev
+	kstatusnotifieritem-dev
+	libplasma-dev
+	qt6-qtbase-dev
+	qt6-qtdeclarative-dev
+	qt6-qtdeclarative-private-dev
+	qt6-qtmultimedia-dev
+	qt6-qtsvg-dev
+	samurai
+	"
+subpackages="$pkgname-lang"
+_repo_url="https://invent.kde.org/utilities/kclock.git"
+source="https://download.kde.org/stable/release-service/$pkgver/src/kclock-$pkgver.tar.xz"
+
+build() {
+	cmake -B build -G Ninja \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DCMAKE_INSTALL_LIBDIR=lib
+	cmake --build build
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install build
+	# Bluejay: avoid synchronous PowerDevil wakeup calls blocking the
+	# alarm/timer models. Suspend wakeup is unavailable in this mode.
+	sed -i 's|^Exec=.*/kclockd$|Exec=/usr/bin/kclockd --no-powerdevil|' \
+		"$pkgdir/usr/share/dbus-1/services/org.kde.kclockd.service"
+	sed -i 's|^Exec=kclockd$|Exec=kclockd --no-powerdevil|' \
+		"$pkgdir/etc/xdg/autostart/org.kde.kclockd-autostart.desktop"
+}
+
+sha512sums="
+1a809c0f5ebcc3a0eae5dce7fa753e9e7b6212bd5cb4d82014e14306674c424bc68ce7405b607ed36df017e8b95a61a52f5bd0bfe28a665ac6626a6a8eb309ee  kclock-26.08.3.tar.xz
+"

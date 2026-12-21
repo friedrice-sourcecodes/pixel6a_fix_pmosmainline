@@ -1,0 +1,12 @@
+#!/bin/sh
+# Restore APK's default key path on images where it is empty.
+set -eu
+[ -r /usr/share/apk/keys/build.postmarketos.org.rsa.pub ] || exit 0
+[ ! -L /etc/apk/keys ] || exit 0
+if [ -d /etc/apk/keys ]; then
+	# Preserve any existing locally configured trust keys.
+	rmdir /etc/apk/keys 2>/dev/null || exit 0
+elif [ -e /etc/apk/keys ]; then
+	exit 0
+fi
+ln -s /usr/share/apk/keys /etc/apk/keys || mkdir -p /etc/apk/keys

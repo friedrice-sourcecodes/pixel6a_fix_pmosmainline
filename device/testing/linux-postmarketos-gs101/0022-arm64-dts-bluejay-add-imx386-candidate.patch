@@ -1,0 +1,71 @@
+--- a/arch/arm64/boot/dts/exynos/google/gs101-bluejay-camera.dtsi
++++ b/arch/arm64/boot/dts/exynos/google/gs101-bluejay-camera.dtsi
+@@ -152,3 +152,68 @@
+ &imx355_ep {
+     remote-endpoint = <&csis_in4>;
+ };
++
++
++/* Bluejay ultrawide. CSI link 1 and four lanes follow Oriole and
++ * remain a hardware hypothesis. Power rails and MCLK follow Bluejay LWIS.
++ */
++&bluejay_camera_pmic {
++    regulators {
++        bluejay_rear_ldo1: ldo1 {
++            regulator-name = "bluejay_rear_ldo1";
++            regulator-min-microvolt = <2250000>;
++            regulator-max-microvolt = <3300000>;
++        };
++        bluejay_rear_ldo6: ldo6 {
++            regulator-name = "bluejay_rear_ldo6";
++            regulator-min-microvolt = <500000>;
++            regulator-max-microvolt = <1200000>;
++        };
++    };
++};
++
++&usi3 {
++    samsung,mode = <USI_MODE_I2C>;
++    status = "okay";
++};
++
++&hsi2c_3 {
++    status = "okay";
++    clock-frequency = <950000>;
++    pinctrl-names = "default";
++    pinctrl-0 = <&hsi2c3_bus &sensor_mclk1_fn>;
++
++    bluejay_imx386: sensor@1a {
++        compatible = "sony,imx386";
++        reg = <0x1a>;
++        clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK0>;
++        assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK0>;
++        assigned-clock-rates = <24000000>;
++        reset-gpios = <&gpp6 3 GPIO_ACTIVE_LOW>;
++        vdd1-supply = <&bluejay_rear_ldo1>;
++        vdd4-supply = <&bluejay_rear_ldo6>;
++        vif-supply = <&bluejay_cam_ldo15>;
++        orientation = <1>;
++        rotation = <270>;
++
++        port {
++            bluejay_imx386_ep: endpoint {
++                remote-endpoint = <&bluejay_csis_in1>;
++                data-lanes = <1 2 3 4>;
++                link-frequencies = /bits/ 64 <774144000>;
++            };
++        };
++    };
++};
++
++&csis {
++    ports {
++        port@1 {
++            reg = <1>;
++            bluejay_csis_in1: endpoint {
++                remote-endpoint = <&bluejay_imx386_ep>;
++                data-lanes = <1 2 3 4>;
++            };
++        };
++    };
++};

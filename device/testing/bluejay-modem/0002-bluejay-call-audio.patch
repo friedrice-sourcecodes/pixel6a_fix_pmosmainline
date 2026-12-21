@@ -1,0 +1,155 @@
+--- a/src/call_audio.py
++++ b/src/call_audio.py
+@@ -38,13 +38,17 @@
+                  "MIC DC Blocker": "1", "BUILDIN MIC ID CAPTURE LIST": "0,1,2,-1", "MIC HW Gain At High Power Mode (cB)": "130",
+                  "Incall Sink Mute": "0", "Incall Mic Mute": "0", "Voice Call Mic Mute": "0", "Voice Call Audio Enable": "1",
+                  "TDM_0_RX Mixer EP5": "1", "EP4 TX Mixer INTERNAL_MIC_TX": "1"}
+-# Earpiece like voice-handset: up on ASP (bypassing the speaker DSP) with gain 6 instead of 17, down muted. The gain
+-# comes first so that it is never loud at the ear. Speaker like voice-speaker: down only; speech is mono in slot 0.
+-# The current limit of the boost converter (from kernel r316) is 3.5 A during a call on Android; unknown controls are skipped by mixer().
+-ROUTES = {"earpiece": {"L Analog PCM Volume": "6", "L PCM Source": "ASP", "L DSP RX1 Source": "ASPRX1", "L DSP RX2 Source": "ASPRX1",
+-                       "R DSP RX1 Source": "Zero", "R DSP RX2 Source": "Zero", "L Boost Peak Current Limit": "3.50A"},
+-          "speaker": {"L DSP RX1 Source": "Zero", "L DSP RX2 Source": "Zero", "L PCM Source": "DSP",
+-                      "R DSP RX1 Source": "ASPRX1", "R DSP RX2 Source": "ASPRX2", "R Boost Peak Current Limit": "3.50A"}}
++# Bluejay: L is the upper earpiece, R is the lower loudspeaker.
++# Keep the calibrated protection DSP enabled on both amplifiers.
++ROUTES = {
++    "earpiece": {"L PCM Source": "DSP", "R PCM Source": "DSP",
++                 "L DSP RX1 Source": "ASPRX1", "L DSP RX2 Source": "ASPRX1",
++                 "R DSP RX1 Source": "Zero", "R DSP RX2 Source": "Zero"},
++    "speaker": {"L PCM Source": "DSP", "R PCM Source": "DSP",
++                "L DSP RX1 Source": "Zero", "L DSP RX2 Source": "Zero",
++                "R DSP RX1 Source": "ASPRX1", "R DSP RX2 Source": "ASPRX1"},
++}
++
+ # Connection of the voice channels: to the phone or to the Bluetooth chip (mixer_paths.xml: voice-callP bt, voice-callC bt-mic, bt-mic)
+ ON_PHONE = {"BT_RX Mixer EP5": "0", "EP4 TX Mixer BT_TX": "0", "BT Mode": "Unconfigured", "TDM_0_RX Mixer EP5": "1",
+             "EP4 TX Mixer INTERNAL_MIC_TX": "1", "Voice Call Mic Source": "Builtin_MIC", "Audio Capture Mic Source": "Builtin_MIC"}
+@@ -57,7 +61,8 @@
+ # Name up to the move to the separate repository (modem-google-oriole r12): read if it is the only one, never written or removed.
+ LEGACY_LEVELS_FILE = "/var/lib/oriole-gespraech/stufen.json"
+ LEGACY_ROUTES = {"hoerer": "earpiece", "lautsprecher": "speaker"}   # old keys count as aliases
+-DEFAULT_LEVEL = 4        # 0...6; Android: 5 of 7 (AudioService: three quarters of ro.config.vc_call_vol_steps)
++DEFAULT_LEVEL = 3
++DEFAULT_LEVELS = {"earpiece": 2, "speaker": 3}
+ VOLUME_DOWN, VOLUME_UP, POWER_KEY = 114, 115, 116
+ HOLD_DELAY, HOLD_REPEAT = 400, 150       # ms, a held key repeats
+ AFTER_SETUP = 160        # ms between voice connection and switching (adev_set_parameters, BT_SCO=on)
+@@ -67,6 +72,7 @@
+ XML = """<node><interface name="org.oriole.Call">
+   <method name="Speaker"><arg type="b" direction="in"/></method>
+   <method name="Mute"><arg type="b" direction="in"/></method>
++  <method name="VolumeStep"><arg type="i" direction="in"/><arg type="u" direction="out"/></method>
+   <method name="State"><arg type="b" direction="out"/><arg type="b" direction="out"/><arg type="b" direction="out"/></method>
+   <method name="Output"><arg type="s" direction="out"/></method>
+   <signal name="Output"><arg type="s" name="route"/></signal>
+@@ -138,7 +144,7 @@
+         self.before, self.channels, self.route = {}, [], "earpiece"
+         self.link = None            # on the headset: (sample rate, noise suppression at the phone)
+         self.rate, self.module = 16000, voice and voice.VoiceModule()
+-        self.levels = {"earpiece": DEFAULT_LEVEL, "speaker": DEFAULT_LEVEL}
++        self.levels = dict(DEFAULT_LEVELS)
+         for path in (LEVELS_FILE, LEGACY_LEVELS_FILE):
+             if os.path.exists(path):
+                 try:
+@@ -157,13 +163,47 @@
+             with open(BEFORE_FILE, "w") as f:
+                 json.dump(self.before, f)
+ 
++    def phone_route(self, route):
++        if route not in ROUTES:
++            return
++        # Mute during switching so the lower speaker never briefly carries
++        # the earpiece signal or vice versa.
++        mute = mixer("Incall Sink Mute", "1")
++        self.before.setdefault("Incall Sink Mute", mute)
++        self.apply({"L DSP RX1 Source": "Zero", "L DSP RX2 Source": "Zero",
++                    "R DSP RX1 Source": "Zero", "R DSP RX2 Source": "Zero"})
++        self.set_gain(route, self.levels[route])
++        self.apply(ROUTES[route])
++        mixer("Incall Sink Mute", mute if mute is not None else "1")
++
++    def set_gain(self, route, level):
++        # Keep the amplifier's calibrated analog gain and attenuate the
++        # digital PCM path. CS35L41 digital volume has 8 steps per dB.
++        for side in ("L", "R"):
++            analog = side + " Analog PCM Volume"
++            digital = side + " Digital PCM Volume"
++            for name in (analog, digital):
++                if name not in self.before:
++                    self.before[name] = mixer(name)
++            try:
++                analog_max = min(int(self.before[analog]), 6 if route == "earpiece" else 17)
++                digital_max = int(self.before[digital])
++            except (TypeError, ValueError):
++                continue
++            # Raw CS35L41 digital volume units, eight per dB.
++            attenuation = (0, 288, 192, 120, 72, 32, 0)[level]
++            self.apply({analog: str(analog_max),
++                        digital: str(max(1, digital_max - attenuation) if level else 0)})
++
+     def start(self, route="earpiece"):
++        if not os.path.exists("/run/bluejay-speaker-ready"):
++            raise OSError("speaker protection is not ready")
+         if self.channels:
+             self.switch(route)
+             return
+-        self.apply(CALL_SETTINGS)
++        self.apply({**CALL_SETTINGS, "TDM_0_RX Mixer EP1": "0"})
+         self.route, self.link = route, None
+-        self.apply(ROUTES[route])
++        self.phone_route(route)
+         try:
+             self.open_channels()
+         except OSError:
+@@ -190,7 +230,7 @@
+                 self.apply({"BT_RX Sample Rate": rate, "BT_TX Sample Rate": rate, "BT Mode": kind, **ON_HEADSET})
+             else:
+                 self.apply(ON_PHONE)
+-        self.apply(ROUTES.get(route, {}))
++        self.phone_route(route)
+         self.route, self.link = route, link
+         if new:
+             self.open_channels()
+@@ -226,15 +266,23 @@
+             self.tune()
+ 
+     def step(self, by):
+-        """one step louder or quieter; -> step 0...6"""
+-        n = min(max(self.levels[self.route] + by, 0), 6)
+-        if n != self.levels[self.route] and self.module:
++        """Change the current call volume within the calibrated range."""
++        n = min(max(self.levels.get(self.route, DEFAULT_LEVEL) + by, 0), 6)
++        if n == self.levels.get(self.route):
++            return n
++        if self.module and self.route in ("earpiece", "speaker"):
+             try:
+                 self.module.set_level(n)
+             except OSError as e:
+                 print("Volume:", e, flush=True)
+                 return self.levels[self.route]
+-            self.levels[self.route] = n
++        elif self.route in ROUTES:
++            self.set_gain(self.route, n)
++            print("Call volume:", self.route, n, flush=True)
++        else:
++            return n
++        self.levels[self.route] = n
++        self.save_levels()
+         return n
+ 
+     def save_levels(self):
+@@ -519,6 +567,13 @@
+         self.announce()
+ 
+     def handle_call(self, v, sender, path, iface, method, args, invocation):
++        if method == "VolumeStep":
++            by = args.unpack()[0]
++            n = self.audio.step(max(-1, min(1, by))) if self.active else 0
++            if self.active:
++                self.v.emit_signal(None, PATH, NAME, "Volume", GLib.Variant("(uu)", (n + 1, 7)))
++            invocation.return_value(GLib.Variant("(u)", (n,)))
++            return
+         if method == "Speaker":
+             self.speaker, self.on_phone = args.unpack()[0], False
+             if self.active:

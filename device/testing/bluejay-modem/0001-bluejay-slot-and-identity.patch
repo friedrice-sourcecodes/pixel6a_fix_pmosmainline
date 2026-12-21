@@ -1,0 +1,334 @@
+--- a/src/modem-env
++++ b/src/modem-env
+@@ -80,25 +80,39 @@
+ # Before every modem start: create the templates (once, from the real partitions, read only), fresh copies from them.
+ # What the modem writes does not survive the restart; the real data stay untouched.
+ prepare() {
+-	mkdir -p $T; chmod 700 $D
++	mkdir -p "$T"; chmod 700 "$D"
++	slot=$(awk -F '"' '/^androidboot.slot_suffix = / { print $2; exit }' /proc/bootconfig)
++	case "$slot" in
++		_a|_b) ;;
++		*) echo "Unknown boot slot; refusing to select modem image" >&2; exit 1 ;;
++	esac
++	if [ -s "$T/modem_a.img" ]; then
++		[ -r "$T/modem-slot" ] && [ "$(cat "$T/modem-slot")" = "$slot" ] || {
++			echo "Existing modem template has no matching slot marker" >&2; exit 1;
++		}
++	fi
+ 	for p in efs efs_backup modem_userdata modem_a persist; do
+-		[ -s "$(tpl $p)" ] && continue
+-		grep -q "$(readlink -f /dev/disk/by-partlabel/$p) " /proc/mounts && { echo "$p is mounted, aborting"; exit 1; }
+-		dd if=/dev/disk/by-partlabel/$p of=$T/$p.new bs=1M iflag=fullblock 2>/dev/null
+-		[ "$(sha256sum < /dev/disk/by-partlabel/$p)" = "$(sha256sum < $T/$p.new)" ] || { echo "$p: copy differs"; exit 1; }
+-		chmod 400 $T/$p.new; sync; mv $T/$p.new $T/$p.img
++		[ -s "$T/$p.img" ] && continue
++		src="/dev/disk/by-partlabel/$p"
++		[ "$p" != modem_a ] || src="/dev/disk/by-partlabel/modem$slot"
++		[ -b "$src" ] || { echo "Missing partition: $p" >&2; exit 1; }
++		grep -q "$(readlink -f "$src") " /proc/mounts && { echo "$p is mounted, aborting"; exit 1; }
++		dd if="$src" of="$T/$p.new" bs=1M iflag=fullblock 2>/dev/null
++		[ "$(sha256sum < "$src")" = "$(sha256sum < "$T/$p.new")" ] || { echo "$p: copy differs"; exit 1; }
++		chmod 400 "$T/$p.new"
++		if [ "$p" = modem_a ]; then
++			printf '%s\n' "$slot" > "$T/modem-slot"
++		fi
++		sync; mv "$T/$p.new" "$T/$p.img"
+ 	done
+-	for p in efs efs_backup modem_userdata persist; do cat "$(tpl $p)" > $D/$p.img; done
+-	# persist is mounted read only. If the real partition was not unmounted cleanly when the template was taken, its
+-	# journal still needs replaying ("needs_recovery") and a read-only mount fails. Replay it in the working copy only,
+-	# which gives the state Android sees after mounting persist; the real partition is never touched.
+-	e2fsck -E journal_only -y $D/persist.img >/dev/null 2>&1 || true
+-	cmp -s "$(tpl modem_a)" $D/modem_a.img || cat "$(tpl modem_a)" > $D/modem_a.img
++	for p in efs efs_backup modem_userdata persist; do cat "$(tpl "$p")" > "$D/$p.img"; done
++	e2fsck -E journal_only -y "$D/persist.img" >/dev/null 2>&1 || true
++	cmp -s "$(tpl modem_a)" "$D/modem_a.img" || cat "$(tpl modem_a)" > "$D/modem_a.img"
+ 	rm -f /run/oriole-modem/sim.json
+ }
+ 
+ case $1 in
+-copy) copy ;;
++copy) echo "Use prepare for slot-aware copies" >&2; exit 2 ;;
+ prepare) prepare ;;
+ start) shift; exec unshare -m -n -i -p -f --kill-child "$0" inside "$@" ;;
+ inside) shift; inside "$@" ;;
+--- a/src/oriole-modem
++++ b/src/oriole-modem
+@@ -25,6 +25,7 @@
+ import struct
+ import subprocess
+ import sys
++import threading
+ import time
+ import xml.etree.ElementTree as ET
+ 
+@@ -70,9 +71,10 @@
+     "Modem": ("Enable", "CreateBearer", "DeleteBearer", "SetPowerState", "SetCurrentModes", "SetPrimarySimSlot"),
+     "Voice": ("CreateCall", "DeleteCall", "HoldAndAccept", "HangupAndAccept", "HangupAll", "Transfer"),
+     "Call": ("Start", "Accept", "Deflect", "JoinMultiparty", "LeaveMultiparty", "Hangup", "SendDtmf"),
++    "Modem3gpp": ("Register", "Scan"),
+     "Simple": ("Connect", "Disconnect"), "Bearer": ("Connect", "Disconnect")}
+ ACTION = {"Voice": "Voice", "Call": "Voice", "Messaging": "Messaging", "Sms": "Messaging", "Modem": "Device.Control",
+-          "Simple": "Device.Control", "Bearer": "Device.Control"}
++          "Modem3gpp": "Device.Control", "Simple": "Device.Control", "Bearer": "Device.Control"}
+ 
+ 
+ def log(*a):
+@@ -252,7 +254,19 @@
+     return False
+ 
+ 
++AT_LOCK = threading.Lock()
++
++
+ def at(command, seconds=8):
++    if not AT_LOCK.acquire(blocking=False):
++        return None
++    try:
++        return _at(command, seconds)
++    finally:
++        AT_LOCK.release()
++
++
++def _at(command, seconds=8):
+     """short AT command (only at start); -> answer or None"""
+     try:
+         fd = os.open(AT_CHANNEL, os.O_RDWR | os.O_NONBLOCK)
+@@ -393,7 +407,7 @@
+         self.v.call("org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority",
+                     "org.freedesktop.PolicyKit1.Authority", "CheckAuthorization",
+                     GLib.Variant("((sa{sv})sa{ss}us)", (("system-bus-name", {"name": GLib.Variant("s", sender)}),
+-                                                       MM + "." + ACTION[short], {}, 0, "")),
++                                                       MM + "." + ACTION[short], {}, 1, "")),
+                     GLib.VariantType("((bba{ss}))"), Gio.DBusCallFlags.NONE, -1, None, asked)
+ 
+ 
+@@ -485,6 +499,7 @@
+         self.calls = {}         # path -> dict(nr = number at the modem or None)
+         self.audio_on = False
+         self.counter = {"Bearer": 0, "SMS": 0, "Call": 0}
++        self.profile_next = 0
+         self.net_scheduled = self.busy = False
+         self.tpid = []
+         self.ims_state, self.ims_run, self.ims_pause = "off", 0, 0
+@@ -608,9 +623,10 @@
+         k = self.channel
+         t = time.localtime()
+         yield k.ask(0x949, bytes([t.tm_year - 1900, t.tm_mon - 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec]), 10)
+-        a = at("AT+CGSN") or ""
+-        m = re.search(r":\s*(\d{15})", a)
+-        self.imei = m[1] if m else ""
++        # Publish the equipment identity on the local ModemManager D-Bus interface.
++        identity = at("AT+CGSN") or ""
++        imei = re.search(r"(?<!\d)(\d{15})(?!\d)", identity)
++        self.imei = imei.group(1) if imei else ""
+         version = (at("AT+CGMR") or "")
+         m = re.search(r"g5123b-[\w-]+", version) or re.search(r"g5123b-[\w-]+", at("ATI") or "")
+         version = m[0] if m else "unknown"
+@@ -620,6 +636,10 @@
+             log("SIM already read")
+         except (OSError, ValueError):
+             pass
++        # A ready SIM can precede the carrier indication. Expose its presence
++        # without requesting identifiers when the indication was missed.
++        if not self.sim and re.search(r"\+CPIN:\s*READY\b", at("AT+CPIN?") or ""):
++            self.sim = {"iccid": "", "imsi": "", "network": "", "name": ""}
+         # flight mode: only then does the modem read the SIM; during startup it may still be too early for that
+         for _ in range(0 if self.sim else 8):
+             at("AT+CFUN=4")
+@@ -632,11 +652,13 @@
+         if self.channel is not k:
+             return
+         for _ in range(20):
+-            if self.package_set or not self.sim:
++            if self.package_set or not self.sim or not self.sim.get("imsi"):
+                 break
+             yield wait(0.5)
+         log("SIM: %s, carrier package %s" % (self.sim.get("network", "none"), "taken over" if self.package_set else "missing"))
+         self.publish(version)
++        if not self.imei:
++            GLib.timeout_add_seconds(10, self.refresh_imei)
+         if not self.sim:
+             return
+         self.remember_sim()
+@@ -807,7 +829,18 @@
+         k = self.channel
+         e, d = yield k.ask(0x701, b"", 10)
+         e2, s = yield k.ask(0x700, b"", 10)
+-        if self.channel is not k or not d or not s:
++        if self.channel is not k:
++            return
++        if not d or not s:
++            answer = at("AT+CEREG?", 2) or ""
++            match = re.search(r"\+CEREG:\s*\d+,\s*(\d+)", answer)
++            if match:
++                state = int(match.group(1))
++                if state in (0, 1, 2, 3, 4, 5):
++                    self.reg = (state, (1 << 14) if state in (1, 5) else 0)
++                    self.bus.set(MODEM, "Modem.Modem3gpp", RegistrationState=state)
++                    self.bus.set(MODEM, "Modem", AccessTechnologies=self.reg[1])
++                    self.update_state()
+             return
+         # 0 not registered, 1 home network, 2 searching, 3 denied, 4 unknown, 5 roaming: like MMModem3gppRegistrationState
+         best = d[0] % 10 if d[0] % 10 in (1, 5) else s[0] % 10
+@@ -832,8 +865,22 @@
+         self.bus.set(MODEM, "Modem", AccessTechnologies=self.reg[1])
+         self.set_signal(q, lte, gsm)
+         self.update_state()
++        if best == 1 and re.fullmatch(r"[0-9]{5,6}", plmn):
++            self.ensure_profile(plmn)
+         if self.ims_state == "off" and best in (1, 5) and self.reg[1] == 1 << 14 and self.prefs.get("ims", True):
+             run_flow(self.ims_start(), lambda w, f: self.ims_failed(str(f)) if f else None)
++
++    def ensure_profile(self, operator):
++        if time.monotonic() < self.profile_next:
++            return
++        self.profile_next = time.monotonic() + 120
++        def create():
++            try:
++                subprocess.run(["/usr/libexec/bluejay-mobile-profile", operator],
++                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=110)
++            except (OSError, subprocess.SubprocessError):
++                pass
++        threading.Thread(target=create, daemon=True).start()
+ 
+     def set_signal(self, q, lte, gsm):
+         self.bus.set(MODEM, "Modem", SignalQuality=q)
+@@ -867,7 +914,7 @@
+         log("IMS: data connection is up, P-CSCF %d+%d" % (len(p["p4"]), len(p["p6"])))
+         yield from ask("STACK_START", ims.STACK_START, bytes([1, 1]))
+         yield from ask("Voice operation", ims.VOICE_OP, struct.pack("<I", 1))
+-        for i, m in enumerate(ims.menu("Google", "Pixel 6", BUILD, "oriole", "17", "Google/Pixel 6 " + BUILD)):
++        for i, m in enumerate(ims.menu("Google", "Pixel 6a", BUILD, "bluejay", "17", "Google/Pixel 6a " + BUILD)):
+             yield from ask("Device identification %d" % (i + 1), ims.HIDDEN_MENU, m)
+         yield from ask("ADD_PDN", ims.ADD_PDN, ims.add_pdn(p), 20)
+         for _ in range(60):
+@@ -1281,6 +1328,63 @@
+         self.save_prefs()
+         self.bus.set(MODEM, "Modem", CurrentModes=(modes[0], 8 if modes[0] == 10 else 0))
+ 
++    def refresh_imei(self):
++        if MODEM not in self.bus.objects or self.imei:
++            return False
++
++        def received(answer, error):
++            match = re.search(r"(?<!\d)(\d{15})(?!\d)", answer or "") if not error else None
++            if match and MODEM in self.bus.objects:
++                self.imei = match.group(1)
++                self.bus.set(MODEM, "Modem", EquipmentIdentifier=self.imei)
++                self.bus.set(MODEM, "Modem.Modem3gpp", Imei=self.imei)
++            elif MODEM in self.bus.objects:
++                GLib.timeout_add_seconds(30, self.refresh_imei)
++
++        def flow():
++            return (yield self.at_request("AT+CGSN", 8))
++        run_flow(flow(), received)
++        return False
++
++    def at_request(self, command, seconds):
++        def start(advance):
++            def work():
++                answer = at(command, seconds)
++                GLib.idle_add(lambda: (advance(answer), False)[1])
++            threading.Thread(target=work, daemon=True).start()
++        return start
++
++    def m_Modem3gpp_Scan(self, path):
++        self.need_sim()
++        answer = yield self.at_request("AT+COPS=?", 180)
++        if not answer or not re.search(r"\r\nOK\r\n", answer):
++            raise ModemError("Core.Failed", "Network scan failed or modem busy")
++        results = []
++        technologies = {0: 2, 1: 4, 2: 32, 3: 16, 4: 64, 5: 128, 6: 256,
++                        7: 16384, 9: 16384, 10: 16384, 11: 32768, 12: 32768, 13: 32768}
++        for m in re.finditer(r'\((\d+),"([^"]*)","([^"]*)","(\d{5,6})"(?:,(\d+))?\)', answer):
++            status, name, short, code, tech = m.groups()
++            if int(status) > 3:
++                continue
++            row = {"status": GLib.Variant("u", int(status)),
++                   "operator-long": GLib.Variant("s", name),
++                   "operator-short": GLib.Variant("s", short),
++                   "operator-code": GLib.Variant("s", code)}
++            if tech is not None:
++                row["access-technology"] = GLib.Variant("u", technologies.get(int(tech), 0))
++            results.append(row)
++        return results
++
++    def m_Modem3gpp_Register(self, path, operator):
++        self.need_sim()
++        if operator and not re.fullmatch(r"\d{5,6}", operator):
++            raise ModemError("Core.InvalidArgs", "Invalid operator code")
++        command = 'AT+COPS=1,2,"%s"' % operator if operator else "AT+COPS=0"
++        answer = yield self.at_request(command, 180)
++        if not answer or not re.search(r"\r\nOK\r\n", answer):
++            raise ModemError("Core.Failed", "Network registration failed or modem busy")
++        self.schedule_net()
++
+     def m_Modem_ListBearers(self, path):
+         return list(self.bearers)
+ 
+@@ -1359,7 +1463,7 @@
+         except ValueError as f:
+             raise ModemError("Core.InvalidArgs", str(f))
+         return self.new_sms({"PduType": 2, "Number": e["number"], "Text": e["text"],
+-                             "DeliveryReportRequest": bool(e.get("delivery-report-request", False))}, {"files": []})
++                             "DeliveryReportRequest": bool(e.get("delivery-report-request", True))}, {"files": []})
+ 
+     def m_Messaging_Delete(self, path, p):
+         if p not in self.sms:
+@@ -1389,15 +1493,29 @@
+                 d[26] = len(p)
+                 d[27:27 + len(p)] = p
+                 e = None
+-                if self.ims_state == "on":      # like Android: over IMS as long as we are registered there
++                route = "CS"
++                if self.ims_state == "on":
++                    route = "IMS"
+                     e, r = yield self.channel.ask(ims.SMS_SEND, bytes(d[13:]) + b"\0\0", 60)
+-                    if e == 0 and len(r) >= 253 and struct.unpack_from("<I", r, 249)[0]:
+-                        log("SMS rejected over IMS (reason %d)" % struct.unpack_from("<I", r, 249)[0])
+-                        e = None
++                    if e == 0:
++                        if len(r) < 253:
++                            raise ModemError("Core.Failed", "SMS submission status unknown; check delivery before retrying")
++                        reason = struct.unpack_from("<I", r, 249)[0]
++                        if reason:
++                            log("SMS rejected over IMS (reason %d)" % reason)
++                            e = -1
+                 if e != 0:
++                    route = "CS"
+                     e, r = yield self.channel.ask(0x100, bytes(d[12:]), 60)
+                 if e != 0:
+                     raise ModemError("MobileEquipment.Unknown", "SMS not sent (error %s)" % e)
++                if len(r) < 253:
++                    raise ModemError("Core.Failed", "SMS submission status unknown; check delivery before retrying")
++                reason = struct.unpack_from("<I", r, 249)[0]
++                if reason:
++                    log("SMS rejected over %s (reason %d)" % (route, reason))
++                    raise ModemError("MobileEquipment.Unknown", "SMS rejected (reason %d)" % reason)
++                log("SMS submitted over %s; delivery report requested: %s" % (route, g("DeliveryReportRequest")))
+                 self.sms[path]["ref"] = r[0] if r else 0
+                 self.bus.set(path, "Sms", MessageReference=self.sms[path]["ref"])
+             self.bus.set(path, "Sms", State=5)
+@@ -1417,10 +1535,17 @@
+     if not TEST_BUS:
+         d.register_sleep(v)
+ 
++    acquired = False
++    def own(*_):
++        nonlocal acquired
++        acquired = True
++        notify_ready()
++
+     def lost(*_):
+-        log("Bus name %s not obtained" % MM)
+-        loop.quit()
+-    Gio.bus_own_name_on_connection(v, MM, Gio.BusNameOwnerFlags.NONE, lambda *_: notify_ready(), lost)
++        log("Bus name %s %s" % (MM, "lost" if acquired else "queued"))
++        if acquired:
++            loop.quit()
++    Gio.bus_own_name_on_connection(v, MM, Gio.BusNameOwnerFlags.NONE, own, lost)
+     for s in (signal.SIGTERM, signal.SIGINT):
+         GLibUnix.signal_add(GLib.PRIORITY_HIGH, s, loop.quit)
+     loop.run()

@@ -1,0 +1,109 @@
+#!/usr/bin/python3
+"""Handle Bluejay GPIO volume keys in sessions without Plasma key actions."""
+import os
+import pwd
+import re
+import select
+import shlex
+import struct
+import subprocess
+import time
+
+EVENT = struct.Struct('llHHi')
+DEVICE = '/dev/input/by-path/platform-gpio-keys-event'
+
+
+def output(args):
+    return subprocess.check_output(args, text=True, timeout=4).strip()
+
+
+def change(code):
+    call_level = None
+    if code in (114, 115):
+        try:
+            state = output(['busctl', '--system', 'call', 'org.oriole.Call', '/org/oriole/Call',
+                            'org.oriole.Call', 'State'])
+            if state.startswith('bbb true '):
+                result = output(['busctl', '--system', '--', 'call', 'org.oriole.Call', '/org/oriole/Call',
+                                 'org.oriole.Call', 'VolumeStep', 'i', '1' if code == 115 else '-1'])
+                call_level = int(result.split()[1])
+        except (OSError, subprocess.SubprocessError) as error:
+            print('call volume:', error, flush=True)
+    session = output(['loginctl', 'show-seat', 'seat0', '-p', 'ActiveSession', '--value'])
+    if not session:
+        return
+    uid = output(['loginctl', 'show-session', session, '-p', 'User', '--value'])
+    if not uid.isdigit() or int(uid) == 0:
+        return
+    user = pwd.getpwuid(int(uid)).pw_name
+    socket = '/run/user/%s/pulse/native' % uid
+    if not os.path.exists(socket):
+        return
+
+    def pulse(*args):
+        cmd = ['env', 'PULSE_SERVER=unix:' + socket, 'pactl', *args]
+        return output(['su', '-s', '/bin/sh', user, '-c', shlex.join(cmd)])
+
+    def osd(level):
+        # Plasma Mobile does not necessarily register the desktop volume action.
+        for proc in os.scandir('/proc'):
+            if not proc.name.isdigit():
+                continue
+            try:
+                if os.stat(proc.path).st_uid != int(uid):
+                    continue
+                with open(proc.path + '/comm') as f:
+                    if f.read().strip() != 'plasmashell':
+                        continue
+                with open(proc.path + '/environ', 'rb') as f:
+                    env = f.read().split(b'\0')
+                address = next(v.split(b'=', 1)[1].decode() for v in env
+                               if v.startswith(b'DBUS_SESSION_BUS_ADDRESS='))
+                cmd = ['dbus-send', '--bus=' + address, '--type=method_call',
+                       '--dest=org.kde.plasmashell', '/org/kde/osdService',
+                       'org.kde.osdService.volumeChanged', 'int32:' + str(level)]
+                output(['su', '-s', '/bin/sh', user, '-c', shlex.join(cmd)])
+                return
+            except (OSError, StopIteration):
+                continue
+
+    if call_level is not None:
+        osd(round(100 * call_level / 6))
+        return
+    if code == 113:
+        pulse('set-sink-mute', '@DEFAULT_SINK@', 'toggle')
+        muted = 'yes' in pulse('get-sink-mute', '@DEFAULT_SINK@')
+        levels = re.findall(r'(\d+)%', pulse('get-sink-volume', '@DEFAULT_SINK@'))
+        osd(0 if muted else max(map(int, levels), default=0))
+    else:
+        levels = re.findall(r'(\d+)%', pulse('get-sink-volume', '@DEFAULT_SINK@'))
+        if levels:
+            level = max(map(int, levels))
+            level = min(100, max(0, level + (5 if code == 115 else -5)))
+            pulse('set-sink-volume', '@DEFAULT_SINK@', str(level) + '%')
+            osd(level)
+
+
+while True:
+    try:
+        with open(DEVICE, 'rb', buffering=0) as device:
+            last = 0
+            while True:
+                select.select([device], [], [])
+                data = device.read(EVENT.size)
+                if len(data) != EVENT.size:
+                    break
+                _, _, kind, code, value = EVENT.unpack(data)
+                now = time.monotonic()
+                if kind == 1 and code in (113, 114, 115) and value in (1, 2):
+                    if value == 2 and now - last < 0.15:
+                        continue
+                    try:
+                        print('volume key:', code, value, flush=True)
+                        change(code)
+                    except (OSError, KeyError, subprocess.SubprocessError) as error:
+                        print('volume key:', error, flush=True)
+                    last = now
+    except OSError as error:
+        print('input:', error, flush=True)
+    time.sleep(1)

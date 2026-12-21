@@ -1,0 +1,123 @@
+--- a/drivers/media/i2c/imx363.c
++++ b/drivers/media/i2c/imx363.c
+@@ -6,6 +6,7 @@
+ #include <linux/delay.h>
+ #include <linux/i2c.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/regulator/consumer.h>
+ #include <media/v4l2-cci.h>
+@@ -581,6 +582,8 @@
+ 
+ 	struct clk *clk;
+ 	struct regulator_bulk_data supplies[IMX363_NUM_SUPPLIES];
++	struct regulator_bulk_data bluejay_supplies[6];
++	bool bluejay;
+ };
+ 
+ static inline struct imx363 *to_imx363(struct v4l2_subdev *_sd)
+@@ -993,33 +996,49 @@
+ 	return 0;
+ }
+ 
++static int imx363_bluejay_power_on(struct imx363 *sensor)
++{
++	int i, ret;
++
++	for (i = 0; i < ARRAY_SIZE(sensor->bluejay_supplies); i++) {
++		ret = regulator_enable(sensor->bluejay_supplies[i].consumer);
++		if (ret)
++			goto unwind;
++		usleep_range(1000, 1200);
++	}
++	gpiod_set_value_cansleep(sensor->reset_gpio, 0);
++	usleep_range(1000, 1200);
++	ret = clk_prepare_enable(sensor->clk);
++	if (!ret) {
++		usleep_range(9000, 10000);
++		return 0;
++	}
++	gpiod_set_value_cansleep(sensor->reset_gpio, 1);
++unwind:
++	while (i--)
++		regulator_disable(sensor->bluejay_supplies[i].consumer);
++	return ret;
++}
++
+ static int imx363_power_on(struct device *dev)
+ {
+ 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+ 	struct imx363 *imx363 = to_imx363(sd);
+ 	int ret;
+ 
+-	ret = regulator_bulk_enable(IMX363_NUM_SUPPLIES,
+-				    imx363->supplies);
+-	if (ret) {
+-		dev_err(dev, "%s: failed to enable regulators\n",
+-			__func__);
++	if (imx363->bluejay)
++		return imx363_bluejay_power_on(imx363);
++	ret = regulator_bulk_enable(IMX363_NUM_SUPPLIES, imx363->supplies);
++	if (ret)
+ 		return ret;
+-	}
+-
+ 	usleep_range(400, 600);
+-
+ 	gpiod_set_value_cansleep(imx363->reset_gpio, 0);
+-
+ 	ret = clk_prepare_enable(imx363->clk);
+ 	if (ret) {
+-		dev_err(dev, "failed to enable clock\n");
+ 		regulator_bulk_disable(IMX363_NUM_SUPPLIES, imx363->supplies);
+ 		return ret;
+ 	}
+-
+ 	usleep_range(1000, 1200);
+-
+ 	return 0;
+ }
+ 
+@@ -1027,13 +1046,18 @@
+ {
+ 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+ 	struct imx363 *imx363 = to_imx363(sd);
++	int i;
+ 
+ 	clk_disable_unprepare(imx363->clk);
+-
+ 	gpiod_set_value_cansleep(imx363->reset_gpio, 1);
+-
+-	regulator_bulk_disable(IMX363_NUM_SUPPLIES, imx363->supplies);
+-
++	if (imx363->bluejay) {
++		for (i = ARRAY_SIZE(imx363->bluejay_supplies) - 1; i >= 0; i--) {
++			usleep_range(1000, 1200);
++			regulator_disable(imx363->bluejay_supplies[i].consumer);
++		}
++	} else {
++		regulator_bulk_disable(IMX363_NUM_SUPPLIES, imx363->supplies);
++	}
+ 	return 0;
+ }
+ 
+@@ -1248,8 +1272,18 @@
+ static int imx363_get_regulators(struct imx363 *imx363,
+ 				 struct i2c_client *client)
+ {
++	static const char * const bluejay_names[] = {
++		"vio", "vdd3", "vdd7", "vana", "vdd4", "vdig",
++	};
+ 	unsigned int i;
+ 
++	imx363->bluejay = of_machine_is_compatible("google,gs101-bluejay");
++	if (imx363->bluejay) {
++		for (i = 0; i < ARRAY_SIZE(bluejay_names); i++)
++			imx363->bluejay_supplies[i].supply = bluejay_names[i];
++		return devm_regulator_bulk_get(&client->dev, ARRAY_SIZE(bluejay_names),
++					      imx363->bluejay_supplies);
++	}
+ 	for (i = 0; i < IMX363_NUM_SUPPLIES; i++)
+ 		imx363->supplies[i].supply = imx363_supply_name[i];
+ 

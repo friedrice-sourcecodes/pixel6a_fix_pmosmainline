@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.bluejay.DisplayPolicy
+Exec=/usr/libexec/bluejay-display-policy

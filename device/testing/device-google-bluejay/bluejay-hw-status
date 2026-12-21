@@ -1,0 +1,120 @@
+#!/bin/sh
+# Read-only status report. BLUEJAY_SYSROOT permits offline fixture testing.
+set -eu
+root=${BLUEJAY_SYSROOT:-}
+case "$root" in
+	""|/) root= ;;
+	/*) root=${root%/} ;;
+	*) echo "BLUEJAY_SYSROOT must be an absolute path" >&2; exit 2 ;;
+esac
+
+show_file() {
+	if [ -r "$2" ] && [ -f "$2" ]; then
+		printf '%s: ' "$1"
+		cat "$2" 2>/dev/null || echo "unavailable"
+	else
+		printf '%s: unavailable\n' "$1"
+	fi
+}
+
+echo "=== GPU ==="
+found=0
+for node in "$root"/sys/class/drm/renderD*; do
+	[ -e "$node" ] || continue
+	found=1
+	driver=$(readlink "$node/device/driver" 2>/dev/null || true)
+	printf '%s driver: %s\n' "${node##*/}" "${driver##*/}"
+done
+[ "$found" -eq 1 ] || echo "No DRM render node found"
+for node in "$root"/sys/class/devfreq/*; do
+	[ -d "$node" ] || continue
+	name=$(cat "$node/name" 2>/dev/null || true)
+	case "${node##*/} $name" in
+		*gpu*|*GPU*|*mali*|*1c500000*)
+			show_file "GPU devfreq ${node##*/} current Hz" "$node/cur_freq"
+			show_file "GPU devfreq ${node##*/} governor" "$node/governor"
+			;;
+	esac
+done
+
+echo "=== Modem ==="
+show_file "CPIF state" "$root/sys/devices/platform/cpif/modem_state"
+found=0
+for node in "$root"/sys/class/net/wwan* "$root"/sys/class/net/rmnet* "$root"/sys/class/net/ccmni*; do
+	[ -d "$node" ] || continue
+	found=1
+	show_file "Network ${node##*/} state" "$node/operstate"
+done
+[ "$found" -eq 1 ] || echo "No matching mobile network interface found"
+echo "No modem commands are sent."
+
+echo "=== Audio ==="
+show_file "ALSA cards" "$root/proc/asound/cards"
+for file in cs35l41-dsp1-spk-prot.bin cs35l41-dsp1-spk-prot.wmfw; do
+	if [ -r "$root/lib/firmware/$file" ] || [ -r "$root/usr/lib/firmware/$file" ]; then
+		echo "$file: present"
+	else
+		echo "$file: not found"
+	fi
+done
+echo "Firmware presence does not verify amplifier routing or protection."
+
+echo "=== USB Type-C ==="
+found=0
+for port in "$root"/sys/class/typec/port[0-9]*; do
+  [ -d "$port" ] && [ -r "$port/data_role" ] || continue
+  found=1
+  for property in data_role power_role power_operation_mode orientation; do
+    [ ! -r "$port/$property" ] || show_file "${port##*/} $property" "$port/$property"
+  done
+done
+[ "$found" -eq 1 ] || echo "No Type-C port found"
+for role in "$root"/sys/class/usb_role/*/role; do
+  [ ! -r "$role" ] || show_file "USB controller role" "$role"
+done
+
+echo "=== Battery and charging ==="
+found=0
+for supply in "$root"/sys/class/power_supply/*; do
+	[ -d "$supply" ] || continue
+	found=1
+	for property in type status capacity health voltage_now current_now charge_counter temp; do
+		[ ! -r "$supply/$property" ] || show_file "${supply##*/} $property" "$supply/$property"
+	done
+done
+[ "$found" -eq 1 ] || echo "No power supplies found"
+
+echo "=== Suspend ==="
+show_file "Supported sleep states" "$root/sys/power/state"
+show_file "Memory sleep modes" "$root/sys/power/mem_sleep"
+for param in gs101_deep gs101_deep_zahl gs101_deep_fehler gs101_deep_gesichert; do
+	show_file "$param" "$root/sys/module/exynos_pmu/parameters/$param"
+done
+for stat in success fail; do
+	show_file "Suspend $stat" "$root/sys/kernel/debug/suspend_stats/$stat"
+done
+echo "A deep entry count alone does not prove the SoC reached its lowest power state."
+
+echo "=== Thermal ==="
+found=0
+for zone in "$root"/sys/class/thermal/thermal_zone*; do
+	[ -d "$zone" ] || continue
+	found=1
+	show_file "${zone##*/} type" "$zone/type"
+	show_file "${zone##*/} temperature mC" "$zone/temp"
+done
+[ "$found" -eq 1 ] || echo "No thermal zones found"
+
+echo "=== GNSS, haptics and torch ==="
+for node in "$root"/dev/bcm47765 "$root"/dev/bbd* "$root"/sys/devices/platform/bbd_pps \
+	"$root"/sys/class/leds/*torch* "$root"/sys/class/leds/*flash*; do
+	[ ! -e "$node" ] || echo "Present: ${node#"$root"}"
+done
+for input in "$root"/sys/class/input/event*/device/name; do
+	[ -r "$input" ] || continue
+	name=$(cat "$input")
+	case "$name" in
+		*cs40*|*haptic*|*Haptic*|*vibr*) echo "Input: $name" ;;
+	esac
+done
+echo "Device presence does not confirm GNSS fixes, microphone capture or haptic playback."

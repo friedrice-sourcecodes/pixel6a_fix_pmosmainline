@@ -1,0 +1,38 @@
+Subject: plasma-camera: crop Bluejay IMX386 preview and stills
+
+Use a modest 1.08x center crop to exclude the most distorted edges.
+This does not geometrically straighten the image.
+
+--- a/src/plasmacamera/worker.cpp
++++ b/src/plasmacamera/worker.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include "worker.h"
+ 
++#include <libcamera/property_ids.h>
++
+ static const QMap<libcamera::PixelFormat, QImage::Format> NATIVE_FORMATS{
+     {libcamera::formats::ABGR8888, QImage::Format_RGBX8888},
+     {libcamera::formats::XBGR8888, QImage::Format_RGBX8888},
+@@ -195,6 +197,21 @@
+     // Populates m_image
+     processRequestData();
+ 
++    // Bluejay's ultrawide lens has strong distortion near the frame edges.
++    // Keep the central 92.6% of each dimension for preview and stills.
++    if (m_camera && !m_image.isNull()) {
++        const auto model = m_camera->properties().get(libcamera::properties::Model);
++        if (model && *model == "imx386") {
++            const int width = (m_image.width() * 100 / 108) & ~1;
++            const int height = (m_image.height() * 100 / 108) & ~1;
++            if (width > 0 && height > 0) {
++                m_image = m_image.copy((m_image.width() - width) / 2,
++                                       (m_image.height() - height) / 2,
++                                       width, height);
++            }
++        }
++    }
++
+     // Implement photo capture
+     if (m_mode == CaptureMode::StillImage) {
+         const QMutexLocker lock(&m_stillCaptureFramesMutex);

@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+description="Serve GNSS NMEA to GeoClue"
+command="/usr/libexec/bluejay-gnss-nmea"
+command_background=true
+pidfile="/run/bluejay-gnss/bridge.pid"
+
+depend() {
+    need localmount
+    before geoclue
+}
+
+start_pre() {
+    checkpath --directory --mode 0755 /run/bluejay-gnss || return 1
+    if [ ! -e /run/bluejay-gnss/nmea.fifo ]; then
+        mkfifo -m 0600 /run/bluejay-gnss/nmea.fifo || return 1
+    fi
+    [ -p /run/bluejay-gnss/nmea.fifo ]
+}

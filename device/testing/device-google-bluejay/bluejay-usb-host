@@ -1,0 +1,29 @@
+#!/bin/sh
+# Request a USB data-role swap while keeping the phone as a power sink.
+set -eu
+port=${1:-port0}
+case "$port" in
+  port[0-9]*) ;;
+  *) echo "Usage: bluejay-usb-host portN" >&2; exit 2 ;;
+esac
+case "${port#port}" in
+  *[!0-9]*|'') echo "Invalid Type-C port" >&2; exit 2 ;;
+esac
+dir=/sys/class/typec/$port
+[ -r "$dir/power_role" ] && [ -r "$dir/data_role" ] || {
+  echo "Type-C port unavailable: $port" >&2
+  exit 1
+}
+power=$(cat "$dir/power_role")
+case "$power" in
+  *'[sink]'*) ;;
+  *) echo "Connect a PD power source or powered dock first ($power)." >&2; exit 1 ;;
+esac
+data=$(cat "$dir/data_role")
+case "$data" in
+  *'[host]'*) echo "USB host and power sink already active."; exit 0 ;;
+esac
+[ -w "$dir/data_role" ] || { echo "Root access required for data-role swap." >&2; exit 1; }
+printf '%s\n' host > "$dir/data_role"
+echo "Data role: $(cat "$dir/data_role")"
+echo "Power role: $(cat "$dir/power_role")"

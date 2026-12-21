@@ -1,0 +1,48 @@
+#!/sbin/openrc-run
+description="Start Bluejay modem in an isolated Android environment"
+command=/usr/lib/oriole-modem/modem-env
+command_args="start /vendor/bin/cbd -d -t s5100sit -P by-name/modem_a -s 2"
+command_background=true
+pidfile=/run/bluejay-modem-firmware.pid
+export ALONGSIDE="/vendor/bin/rfsd -d"
+
+depend() {
+	need localmount
+	after modules udev
+	before bluejay-modem
+}
+
+start_pre() {
+	[ -x /usr/lib/oriole-modem/android/vendor/bin/cbd ] &&
+	[ -r /usr/lib/oriole-modem/props.default ] || {
+		eerror "Private Bluejay Android runtime is missing"
+		return 1
+	}
+	modprobe cpif || return 1
+	[ -c /dev/umts_boot0 ] || { eerror "CPIF devices missing"; return 1; }
+	install -d -m 700 /var/lib/modem /run/oriole-modem || return 1
+	# Block unsolicited traffic before any rmnet interface can come up.
+	if ! nft list table inet bluejay_modem_guard >/dev/null 2>&1; then
+		nft -f /etc/nftables.d/bluejay-modem.nft || return 1
+	fi
+	/usr/lib/oriole-modem/modem-env prepare || return 1
+}
+
+start_post() {
+	local i=0
+	while [ "$i" -lt 90 ]; do
+		[ "$(cat /sys/devices/platform/cpif/modem_state 2>/dev/null)" = ONLINE ] && return 0
+		# Some CPIF versions report BOOTING until SIT setup starts.
+		kill -0 "$(cat "$pidfile")" 2>/dev/null || return 1
+		sleep 1
+		i=$((i + 1))
+	done
+	eerror "Modem did not reach ONLINE"
+	start-stop-daemon --stop --pidfile "$pidfile" --retry TERM/10/KILL/5 || :
+	python3 /usr/lib/oriole-modem/cpctl.py off >/dev/null 2>&1 || :
+	return 1
+}
+
+stop_post() {
+	python3 /usr/lib/oriole-modem/cpctl.py off >/dev/null 2>&1 || :
+}

@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+description="Load Bluejay CS40L26 haptics"
+depend() {
+    need localmount
+    before display-manager
+}
+start() {
+    ebegin "Loading Bluejay haptics"
+    modprobe cs40l26_i2c
+    eend $?
+}

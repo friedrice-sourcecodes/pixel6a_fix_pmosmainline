@@ -1,0 +1,69 @@
+--- a/drivers/regulator/slg51000-regulator.c
++++ b/drivers/regulator/slg51000-regulator.c
+@@ -730,6 +730,55 @@
+ 		dev_dbg(chip->dev, "Fault log: FLT_POR\n");
+ }
+ 
++/* Google supplies board specific voltage selectors in dlg,reg-init.
++ * Accept only LDO voltage registers. Writes through the driver regmap are
++ * saved for restoration when the chip is powered up again.
++ */
++static int slg51000_apply_reg_init(struct slg51000 *chip)
++{
++	struct device_node *np = chip->dev->of_node;
++	u32 cells, reg, val;
++	int count, i, ret;
++
++	if (!np || !of_find_property(np, "dlg,reg-init", NULL))
++		return 0;
++
++	ret = of_property_read_u32(np, "dlg,reg-init-cells", &cells);
++	if (ret || cells != 2)
++		return -EINVAL;
++
++	count = of_property_count_u32_elems(np, "dlg,reg-init");
++	if (count <= 0 || count % 2 || count > 2 * SLG51000_MAX_SCHATTEN)
++		return -EINVAL;
++
++	for (i = 0; i < count; i += 2) {
++		ret = of_property_read_u32_index(np, "dlg,reg-init", i, &reg);
++		if (ret)
++			return ret;
++		ret = of_property_read_u32_index(np, "dlg,reg-init", i + 1, &val);
++		if (ret)
++			return ret;
++		switch (reg) {
++		case SLG51000_LDO1_VSEL:
++		case SLG51000_LDO2_VSEL:
++		case SLG51000_LDO3_VSEL:
++		case SLG51000_LDO4_VSEL:
++		case SLG51000_LDO5_VSEL:
++		case SLG51000_LDO6_VSEL:
++		case SLG51000_LDO7_VSEL:
++			break;
++		default:
++			return -EINVAL;
++		}
++		if (val > 0xff)
++			return -EINVAL;
++		ret = regmap_write(chip->regmap, reg, val);
++		if (ret)
++			return ret;
++	}
++	return 0;
++}
++
+ static int slg51000_i2c_probe(struct i2c_client *client)
+ {
+ 	struct device *dev = &client->dev;
+@@ -808,6 +857,10 @@
+ 	error = devm_add_action_or_reset(dev, slg51000_aus_abbrechen, chip);
+ 	if (error)
+ 		return error;
++
++	ret = slg51000_apply_reg_init(chip);
++	if (ret)
++		return dev_err_probe(dev, ret, "Failed to apply regulator init\n");
+ 
+ 	ret = slg51000_regulator_init(chip);
+ 	if (ret < 0) {

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Bluejay Auto Rotation
+Exec=/usr/libexec/bluejay-rotation
+Terminal=false
+X-KDE-autostart-phase=2

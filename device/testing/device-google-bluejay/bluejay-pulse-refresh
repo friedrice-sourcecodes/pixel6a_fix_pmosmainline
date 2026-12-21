@@ -1,0 +1,36 @@
+#!/bin/sh
+# Refresh PulseAudio's cached card profiles after speaker calibration.
+set -eu
+card=${1:-}
+case "$card" in *[!0-9]*|'') exit 2 ;; esac
+
+if [ "$(id -u)" -eq 0 ]; then
+	for socket in /run/user/*/pulse/native; do
+		[ -S "$socket" ] || continue
+		uid=${socket#/run/user/}
+		uid=${uid%%/*}
+		case "$uid" in *[!0-9]*|'') continue ;; esac
+		user=$(id -nu "$uid" 2>/dev/null) || continue
+		su -s /bin/sh "$user" -c "PULSE_SERVER=unix:$socket /usr/libexec/bluejay-pulse-refresh $card" || :
+	done
+	exit 0
+fi
+
+[ -e /run/bluejay-speaker-ready ] || exit 0
+if pactl list short sinks | grep -q 'alsa_output.platform-sound-aoc.speaker'; then
+	exit 0
+fi
+module=$(pactl list cards | awk '
+	/^Card #/ { match_card=0 }
+	/^[[:space:]]*Name: alsa_card.platform-sound-aoc$/ { match_card=1 }
+	match_card && /Owner Module:/ { print $3; exit }
+')
+[ -n "$module" ] || exit 0
+pactl unload-module "$module"
+if ! pactl load-module module-alsa-card device_id="$card" name=platform-sound-aoc \
+	card_name=alsa_card.platform-sound-aoc profile_set=bluejay-aoc-speaker.conf \
+	use_ucm=no >/dev/null; then
+	pactl load-module module-alsa-card device_id="$card" name=platform-sound-aoc \
+		card_name=alsa_card.platform-sound-aoc profile_set=bluejay-aoc.conf use_ucm=no >/dev/null || :
+	exit 1
+fi

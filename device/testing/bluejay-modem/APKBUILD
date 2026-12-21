@@ -1,0 +1,75 @@
+pkgname=bluejay-modem
+pkgver=1.0.1
+pkgrel=17
+pkgdesc="Bluejay modem services"
+url="https://github.com/Rocho-EL-Locho/oriole-modem"
+arch="noarch"
+install="$pkgname.post-install $pkgname.post-upgrade $pkgname.post-deinstall"
+license="GPL-3.0-or-later"
+depends="python3 py3-gobject3 modemmanager mobile-broadband-provider-info alsa-utils iproute2 networkmanager nftables setpriv util-linux e2fsprogs coreutils dbus"
+options="!check"
+source="
+	oriole-modem-1.0.1.tar.gz::https://codeload.github.com/Rocho-EL-Locho/oriole-modem/tar.gz/refs/tags/v1.0.1
+	0001-bluejay-slot-and-identity.patch
+	0002-bluejay-call-audio.patch
+	0003-bluejay-sms-status.patch
+	0004-bluejay-ims-registration-and-sms-rx.patch
+	0005-bluejay-smsc-format.patch
+	0006-bluejay-sms-at-fallback.patch
+	0007-bluejay-sms-carrier-fix.patch
+	0008-bluejay-smsc-comparison.patch
+	0009-bluejay-smsc-startup-check.patch
+	0010-bluejay-at-sms-address.patch
+	bluejay-modem-firmware.initd
+	bluejay-modem.initd
+	bluejay-modem.nft
+	90-bluejay-modem.conf
+	bluejay-mobile-profile
+	bluejay-call-audio.initd
+	bluejay-callaudio
+	bluejay-callaudio.desktop
+	org.oriole.Call.conf
+"
+builddir="$srcdir/oriole-modem-1.0.1"
+
+package() {
+	local l="$pkgdir/usr/lib/oriole-modem" f
+	install -Dm755 "$srcdir/bluejay-callaudio" "$pkgdir/usr/libexec/bluejay-callaudio"
+	install -Dm644 "$srcdir/bluejay-callaudio.desktop" "$pkgdir/etc/xdg/autostart/bluejay-callaudio.desktop"
+	install -Dm755 "$srcdir/bluejay-call-audio.initd" "$pkgdir/etc/init.d/bluejay-call-audio"
+	install -Dm644 "$srcdir/org.oriole.Call.conf" "$pkgdir/usr/share/dbus-1/system.d/org.oriole.Call.conf"
+	install -Dm755 "$srcdir/bluejay-mobile-profile" "$pkgdir/usr/libexec/bluejay-mobile-profile"
+	install -Dm755 "$builddir/src/oriole-modem" "$l/oriole-modem"
+	install -Dm755 "$builddir/src/modem-env" "$l/modem-env"
+	for f in call_audio.py ims.py sit.py sms.py esim.py cpctl.py at.py logdw.py; do
+		install -Dm644 "$builddir/src/$f" "$l/$f"
+	done
+	install -Dm644 "$builddir/LICENSE" "$pkgdir/usr/share/licenses/bluejay-modem/LICENSE"
+	install -Dm755 "$srcdir/bluejay-modem-firmware.initd" "$pkgdir/etc/init.d/bluejay-modem-firmware"
+	install -Dm755 "$srcdir/bluejay-modem.initd" "$pkgdir/etc/init.d/bluejay-modem"
+	install -Dm644 "$srcdir/bluejay-modem.nft" "$pkgdir/etc/nftables.d/bluejay-modem.nft"
+	install -Dm644 "$srcdir/90-bluejay-modem.conf" "$pkgdir/usr/lib/NetworkManager/conf.d/90-bluejay-modem.conf"
+}
+
+sha512sums="
+b79ae066490434ca92b5dd7fbbfc3c653293d6ce3b3b282a81b63dc7916942f0197d44f0592dedd41409e02bf9580e2f09da749fa4ce464c1e462c8090ffe7cc  0010-bluejay-at-sms-address.patch
+7f3e22bd8d48f85bcebc38934a69d000c05fbc9ee439571bf693da654ba6f79e94da53e698c09e9323850cfb1f533f0e5764e626a18e635d62376aa6d7080743  0009-bluejay-smsc-startup-check.patch
+643c5e794f78fa92835d6631665ee80f358980f20b82eef1b121ed0a6127143a9ec84deb5dab7dda73314daf7e3ea1c59b7f89f1fef9bb6bf99e6271b3ca7bb3  0008-bluejay-smsc-comparison.patch
+1f8e65bb908c98ac1aa05604751583e42b263e1c41165d73cdad809ed30c7aa232c1bf0c5af1703ebcd6959c9a95e669b2f91f6bedd32f04469f50a4a459bbad  0007-bluejay-sms-carrier-fix.patch
+811e5afd23eb8b98ed4b7e2e276ebac9b8d2abb22a3aefd8184089ca3f5ee9179dff9f9e796751064ae353c8090054f76c50906c6b11dbc1315fd1609b2adc65  0006-bluejay-sms-at-fallback.patch
+73d9f179edfc34068d3f8e34989b6d4f47f219b987e3912dfa5a0deb00264f2ed6f428e8a7c360fa54398863af8e79185d4455e8c6e572fcb8d94716f0c2b60d  0005-bluejay-smsc-format.patch
+6a6e9afd9235db022b533471f31a275b38c1e63cc84b8234567834acfaeab4e5c1b84713d85edca41233e8b11fe4cb046c9958bf00e5c68fc451bf19ac4f50a4  0004-bluejay-ims-registration-and-sms-rx.patch
+be07c18e3a44cb93689b6967238bb50b2b2af74413a9bedb993125e638140882ace7f2ac706e43ba8f817dd935f85dbb8a76e8bf6acd305cb175dd5bce85ad20  0003-bluejay-sms-status.patch
+f05fb11e0aa734d6e085c3edc1f2367db14273147dadfed7d19c21300cf59be4d91ba667e20a83b7bd0d2a141d7262c37231439188e7ca81983239f359e86fc9  bluejay-callaudio
+9fd777cdfe20cb1160f719e194236b48beaf79adcdd6a045619c354622380b1c13586fc882db08c338587c5257022456723305af233b4fcb5d512d4010f91c76  bluejay-callaudio.desktop
+d5a79eb5c06466c01432924ca30d04cedb72ca7db29c9124b4c5bd6d788442417c3995f0a3ae368a527007216399a75cab062ee63de070c7247a3def315f9a51  oriole-modem-1.0.1.tar.gz
+667de853dc7237a1fd0bbac958fbd88a366b8ee15fece510abae37514e713af4cd243887ae346994d5a5db461309a0a72ecf62c552f5b97de554d71422911687  0001-bluejay-slot-and-identity.patch
+04321eb582870cd8f7c4448b6412a92401acb748211f5c960bf2efe44833f040018e5394093400f4b9c6f32e41ffd014896784269c355057e5760bfdd05fc42d  bluejay-modem-firmware.initd
+ddbe31485e0f92c20bc03bdfb33b4280af93520faa6a8bd1f995e77751bd9aa2a22379a491e9925cb207c9f11d66066174da4f284cb7892ebafd17cfc2fafda0  bluejay-modem.initd
+7ef2761501a5eb44dbfc29c53a5f95b74757090d86d7e8e42482dd98117bec208c844232f035a4522e9751e0c4eb97cb5529dcb5eb10cfd67768b85194cabff2  bluejay-modem.nft
+51037139dd87544477e3109d1787407b9f642fc9b746637ade208bed5bd1bd7acdbbaec8821ee31330c9c933c4a4982915294295bd1e0b6d706b600c3e1149ec  90-bluejay-modem.conf
+0fa04a2fcfbb2e72f3bc0d8c5f7953339e5af587a56e713cd41c62302b0b3e167d91fde4493cdd04b5e7b8ed097b72485502b72813868330702ceec0360af200  bluejay-mobile-profile
+2a398f125dfc9c6c969ce2309045eb821a368f4ae031bb4a58917ec39a03391c903e8d042761f9ee67d35789d528be97ef991e9ca544b08e3cef0088dab4a665  0002-bluejay-call-audio.patch
+091cdec7f46afb78d55571a9a594cb3f582fe4b775baec38108796e5eb561321ced4d89b99768e3c3bfaff05ee8ffc44b1d6b6a84dd0e705ffd22f9fa915d6f8  bluejay-call-audio.initd
+083daa92e4065a17e80cca74577949d673a99e722531d1d3c43e7ecfb61bc114bfa357d214eeec2d2151ddcb64e1d7719766db51c4f787979cf524d86dbcd570  org.oriole.Call.conf
+"

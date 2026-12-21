@@ -1,0 +1,18 @@
+#!/bin/sh
+
+/usr/libexec/bluejay-apk-keys || :
+
+rc-update add bluejay-bluetooth default
+rc-update add bluetooth default
+rc-update add bluejay-bluetooth-finalize default
+rc-update add bluejay-thermal-control default
+rc-update add bluejay-audio default
+rc-update add bluejay-volume-keys default
+
+# Select the boot splash when no theme has been selected yet.
+if ! grep -q '^Theme=' /etc/plymouth/plymouthd.conf 2>/dev/null; then
+    plymouth-set-default-theme pmos-spin || :
+fi
+
+# Let NetworkManager activate the global supplicant over D-Bus.
+rc-update del wpa_supplicant default 2>/dev/null || :

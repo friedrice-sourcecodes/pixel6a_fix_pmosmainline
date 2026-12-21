@@ -1,7 +1,7 @@
 # Maintainer: Ingo Reitz <9l@9lo.re>
 pkgname=firmware-google-bluejay-audio
 pkgver=1
-pkgrel=0
+pkgrel=1
 pkgdesc="Google Pixel 6a CS35L41 speaker firmware"
 url="https://developers.google.com/android/images"
 arch="aarch64"
@@ -22,6 +22,15 @@ source="
 package() {
 	for file in $source; do
 		install -Dm644 "$srcdir/$file" "$pkgdir/lib/firmware/$file"
+	done
+	# CS35L41 requests board-specific names under cirrus/.
+	for mode in cali diag prot; do
+		install -Dm644 "$srcdir/cs35l41-dsp1-spk-$mode.wmfw" \
+			"$pkgdir/lib/firmware/cirrus/cs35l41-dsp1-spk-$mode-google-bluejay.wmfw"
+		install -Dm644 "$srcdir/cs35l41-dsp1-spk-$mode.bin" \
+			"$pkgdir/lib/firmware/cirrus/cs35l41-dsp1-spk-$mode-google-bluejay-l.bin"
+		install -Dm644 "$srcdir/R-cs35l41-dsp1-spk-$mode.bin" \
+			"$pkgdir/lib/firmware/cirrus/cs35l41-dsp1-spk-$mode-google-bluejay-r.bin"
 	done
 }
 

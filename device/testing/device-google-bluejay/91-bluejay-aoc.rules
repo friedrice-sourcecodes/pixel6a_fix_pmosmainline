@@ -1,0 +1,2 @@
+SUBSYSTEM=="sound", KERNEL=="card*", ATTR{id}=="googleaocsndcar", ENV{PULSE_PROFILE_SET}="bluejay-aoc.conf"
+SUBSYSTEM=="sound", KERNEL=="card*", ATTR{id}=="googleaocsndcar", TEST=="/run/bluejay-speaker-ready", ENV{PULSE_PROFILE_SET}="bluejay-aoc-speaker.conf"

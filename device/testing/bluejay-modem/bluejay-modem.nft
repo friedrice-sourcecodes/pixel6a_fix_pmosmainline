@@ -1,0 +1,7 @@
+table inet bluejay_modem_guard {
+	chain input {
+		type filter hook input priority -10; policy accept;
+		iifname "rmnet*" ct state established,related accept
+		iifname "rmnet*" drop
+	}
+}

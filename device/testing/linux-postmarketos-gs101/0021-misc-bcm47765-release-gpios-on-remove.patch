@@ -1,0 +1,47 @@
+--- a/drivers/misc/bcm47765/bcm_gps_spi.c
++++ b/drivers/misc/bcm47765/bcm_gps_spi.c
+@@ -1390,7 +1390,7 @@
+ 	}
+ 
+ 	/* Check IRQ# */
+-	ret = gpio_request(host_req, "HOST REQ");
++	ret = devm_gpio_request_one(&spi->dev, host_req, GPIOF_IN, "HOST REQ");
+ 	if (ret) {
+ 		dev_err(&spi->dev, "failed to request HOST REQ, ret:%d", ret);
+ 		goto err_exit;
+@@ -1403,7 +1403,7 @@
+ 	}
+ 
+ 	/* Config GPIO */
+-	ret = gpio_request(mcu_req, "MCU REQ");
++	ret = devm_gpio_request_one(&spi->dev, mcu_req, GPIOF_OUT_INIT_LOW, "MCU REQ");
+ 	if (ret) {
+ 		dev_err(&spi->dev, "failed to request MCU REQ, ret:%d", ret);
+ 		goto err_exit;
+@@ -1414,7 +1414,7 @@
+ 				ret);
+ 		goto err_exit;
+ 	}
+-	ret = gpio_request(mcu_resp, "MCU RESP");
++	ret = devm_gpio_request_one(&spi->dev, mcu_resp, GPIOF_IN, "MCU RESP");
+ 	if (ret) {
+ 		dev_err(&spi->dev, "failed to request MCU RESP, ret:%d", ret);
+ 		goto err_exit;
+@@ -1426,7 +1426,7 @@
+ 		goto err_exit;
+ 	}
+ 
+-	ret = gpio_request(nstandby, "GPS NSTANDBY");
++	ret = devm_gpio_request_one(&spi->dev, nstandby, GPIOF_OUT_INIT_LOW, "GPS NSTANDBY");
+ 	if (ret) {
+ 		dev_err(&spi->dev, "failed to request GPS NSTANDBY, ret:%d", ret);
+ 		goto err_exit;
+@@ -1441,7 +1441,7 @@
+ 	/* enable gps_power */
+ 	gps_power = of_get_named_gpio(spi->dev.of_node, "gps-power-enable", 0);
+ 	if (gps_power >= 0) {
+-		ret = gpio_request(gps_power, "GPS POWER");
++		ret = devm_gpio_request_one(&spi->dev, gps_power, GPIOF_OUT_INIT_HIGH, "GPS POWER");
+ 		if (ret) {
+ 			dev_err(&spi->dev, "failed to request GPS POWER, ret:%d", ret);
+ 			goto err_exit;

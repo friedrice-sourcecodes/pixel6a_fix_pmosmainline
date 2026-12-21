@@ -1,0 +1,54 @@
+From: Bluejay port
+Subject: libcamera: add IMX363 sensor helper and properties
+
+Based on libcamera-devel patch 061913, with source context for 0.8.0.
+Sensor delays follow the proposed values and need Bluejay verification.
+
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -654,6 +654,18 @@
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("s5kgn1", CameraSensorHelperS5kgn1)
+ 
++class CameraSensorHelperImx363 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperImx363()
++	{
++		/* 64 DN at 10 bits, gain = 512 / (512 - code). */
++		blackLevel_ = 4096;
++		gain_ = AnalogueGainLinear{ 0, 512, -1, 512 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("imx363", CameraSensorHelperImx363)
++
+ class CameraSensorHelperImx415 : public CameraSensorHelper
+ {
+ public:
+--- a/src/libcamera/sensor/camera_sensor_properties.cpp
++++ b/src/libcamera/sensor/camera_sensor_properties.cpp
+@@ -313,7 +313,23 @@
+ 				.hblankDelay = 2
+ 			},
+ 		} },
+-		{ "imx415", {
++		{ "imx363", {
++		.unitCellSize = { 1400, 1400 },
++		.testPatternModes = {
++			{ controls::draft::TestPatternModeOff, 0 },
++			{ controls::draft::TestPatternModeSolidColor, 1 },
++			{ controls::draft::TestPatternModeColorBars, 2 },
++			{ controls::draft::TestPatternModeColorBarsFadeToGray, 3 },
++			{ controls::draft::TestPatternModePn9, 4 },
++		},
++		.sensorDelays = {
++			.exposureDelay = 2,
++			.gainDelay = 2,
++			.vblankDelay = 2,
++			.hblankDelay = 2
++		},
++	} },
++	{ "imx415", {
+ 			.unitCellSize = { 1450, 1450 },
+ 			.testPatternModes = {},
+ 			.sensorDelays = {

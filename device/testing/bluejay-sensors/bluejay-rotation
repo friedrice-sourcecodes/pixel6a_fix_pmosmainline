@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Rotate the simple-framebuffer output from the desktop sensor proxy."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from gi.repository import Gio, GLib
+
+NAME = "net.hadess.SensorProxy"
+PATH = "/net/hadess/SensorProxy"
+FLAG = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "bluejay-rotation-disabled"
+ROTATIONS = {"normal": "none", "left-up": "left", "right-up": "right", "bottom-up": "inverted"}
+
+def toggle():
+    FLAG.parent.mkdir(parents=True, exist_ok=True)
+    if FLAG.exists():
+        FLAG.unlink()
+        message = "자동회전 켜짐"
+    else:
+        FLAG.touch(mode=0o600)
+        message = "자동회전 꺼짐"
+    try:
+        subprocess.run(["notify-send", "Bluejay", message], capture_output=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+def doctor(*args):
+    return subprocess.run(["kscreen-doctor", *args], capture_output=True, text=True, timeout=12)
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ("--toggle", "--enable", "--disable"):
+        if sys.argv[1] == "--toggle" or (sys.argv[1] == "--enable" and FLAG.exists()) or (sys.argv[1] == "--disable" and not FLAG.exists()):
+            toggle()
+        return
+    os.environ.setdefault("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid())
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    if "WAYLAND_DISPLAY" not in os.environ:
+        sockets = [p for p in runtime.glob("wayland-*") if p.is_socket()]
+        if sockets:
+            os.environ["WAYLAND_DISPLAY"] = sockets[0].name
+    os.environ.setdefault("QT_QPA_PLATFORM", "wayland")
+    lock = open(runtime / "bluejay-rotation.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    session.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                      "RequestName", GLib.Variant("(su)", ("org.bluejay.Rotation", 4)), None,
+                      Gio.DBusCallFlags.NONE, 5000, None)
+    status = runtime / "bluejay-rotation.status"
+    status.write_text("starting\n")
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    claimed = False
+    last = None
+
+    def call(iface, method, args=None):
+        return bus.call_sync(NAME, PATH, iface, method, args, None, Gio.DBusCallFlags.NONE, 3000, None)
+
+    def poll():
+        nonlocal claimed, last
+        try:
+            if FLAG.exists():
+                if claimed:
+                    call(NAME, "ReleaseAccelerometer")
+                    claimed = False
+                last = None
+                status.write_text("disabled\n")
+                return True
+            has = call("org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", (NAME, "HasAccelerometer"))).unpack()[0]
+            if not has:
+                return True
+            if not claimed:
+                call(NAME, "ClaimAccelerometer")
+                claimed = True
+            status.write_text("claimed\n")
+            orientation = call("org.freedesktop.DBus.Properties", "Get",
+                               GLib.Variant("(ss)", (NAME, "AccelerometerOrientation"))).unpack()[0]
+            if orientation not in ROTATIONS or orientation == last:
+                return True
+            result = doctor("-j")
+            if result.returncode:
+                return True
+            outputs = [o for o in json.loads(result.stdout).get("outputs", []) if o.get("enabled")]
+            # Native DSI outputs are controlled by KWin. The boot framebuffer has no rotation policy.
+            if len(outputs) != 1 or outputs[0].get("name") != "Unknown-1":
+                return True
+            result = doctor("output.%s.rotation.%s" % (outputs[0]["id"], ROTATIONS[orientation]))
+            if result.returncode == 0:
+                last = orientation
+                status.write_text("rotation applied: " + orientation + "\n")
+        except (GLib.Error, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
+            status.write_text("waiting: " + type(e).__name__ + "\n")
+            claimed = False
+            last = None
+        return True
+
+    GLib.timeout_add_seconds(2, poll)
+    GLib.MainLoop().run()
+
+if __name__ == "__main__":
+    main()

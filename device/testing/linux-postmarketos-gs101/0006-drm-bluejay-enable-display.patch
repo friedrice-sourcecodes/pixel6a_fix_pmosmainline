@@ -1,0 +1,216 @@
+--- a/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
++++ b/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
+@@ -27,6 +27,35 @@
+ 	status = "okay";
+ };
+ 
++/* Bluejay uses the 6a panel, with only VCI controlled by the host. */
++&cont_splash_mem {
++	iommu-addresses = <&decon0 0xfac00000 (1080 * 2400 * 4)>;
++};
++
++&decon0 {
++	memory-region = <&cont_splash_mem>;
++	status = "okay";
++};
++
++&dpp0 { status = "okay"; };
++&sysmmu_dpu0 { status = "okay"; };
++&sysmmu_dpu1 { status = "okay"; };
++&sysmmu_dpu2 { status = "okay"; };
++
++&dsim0 {
++	status = "okay";
++	pinctrl-names = "hw_te_on", "hw_te_off";
++	pinctrl-0 = <&disp_te_pri_on>;
++	pinctrl-1 = <&disp_te_pri_off>;
++
++	panel@0 {
++		compatible = "samsung,s6e3fc3-6a";
++		reg = <0>;
++		reset-gpios = <&gpp24 1 GPIO_ACTIVE_HIGH>;
++		vci-supply = <&s2mpg10_ldo22m>;
++	};
++};
++
+ &spitouch {
+ 	st,dchip_id = /bits/ 8 <0x36 0x48>;
+ 	st,max-coords = <1079 2399>;
+--- a/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
++++ b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
+@@ -64,6 +64,7 @@
+ 	struct mipi_dsi_device *dsi;
+ 	struct regulator *vci;
+ 	struct regulator *vddi;
++	bool bluejay;
+ 	struct gpio_desc *reset;
+ 	struct backlight_device *bl;
+ 	struct mutex lock;	/* powered, on, adopted und DSI-Folgen */
+@@ -441,6 +442,8 @@
+ 	struct mipi_dsi_multi_context dsi = { .dsi = ctx->dsi };
+ 	ssize_t n = -EIO;
+ 
++	if (ctx->bluejay)
++		return;
+ 	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0x5a, 0x5a);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi, 0xb0, 0x28, 0xf2);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf2, 0xcc);		/* 10 Bit */
+@@ -459,7 +462,7 @@
+ {
+ 	const u8 *g = ctx->lhbm_gamma;
+ 
+-	if (!ctx->lhbm_gamma_da)
++	if (ctx->bluejay || !ctx->lhbm_gamma_da)
+ 		return;
+ 	mipi_dsi_dcs_write_seq_multi(dsi, 0xf0, 0x5a, 0x5a);
+ 	mipi_dsi_dcs_write_seq_multi(dsi, 0xb0, 0x28, 0xf2);
+@@ -522,18 +525,30 @@
+ 				     0x00, 0x00, 0x04, 0x37);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi, MIPI_DCS_SET_PAGE_ADDRESS,
+ 				     0x00, 0x00, 0x09, 0x5f);
+-	/* FQ CON (test key F0) */
+-	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0x5a, 0x5a);
+-	mipi_dsi_dcs_write_seq_multi(&dsi, 0xb0, 0x27, 0xf2);
+-	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf2, 0x00);
+-	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf7, 0x0f);
+-	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0xa5, 0xa5);
+-	/*
+-	 * Refresh rate like Android's s6e3fc3_enable(): that of the current mode -
+-	 * in the port the configured one (60 Hz unless someone switches). This way
+-	 * the panel keeps its refresh rate across display off/on, sleep and recovery.
+-	 */
+-	s6e3fc3_send_refresh(&dsi, ctx->hz);
++	/* Bluejay init follows the Google s6e3fc3_6a command sequence. */
++	if (ctx->bluejay) {
++		mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0x5a, 0x5a);
++		mipi_dsi_dcs_write_seq_multi(&dsi, 0xb0, 0x27, 0xf2);
++		mipi_dsi_dcs_write_seq_multi(&dsi, 0xf2, 0x80);
++		mipi_dsi_dcs_write_seq_multi(&dsi, 0xf7, 0x07);
++		mipi_dsi_dcs_write_seq_multi(&dsi, 0xb0, 0x03, 0x8f);
++		mipi_dsi_dcs_write_seq_multi(&dsi, 0x8f, 0x25);
++		mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0xa5, 0xa5);
++	} else {
++		/* FQ CON (test key F0) */
++		mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0x5a, 0x5a);
++		mipi_dsi_dcs_write_seq_multi(&dsi, 0xb0, 0x27, 0xf2);
++		mipi_dsi_dcs_write_seq_multi(&dsi, 0xf2, 0x00);
++		mipi_dsi_dcs_write_seq_multi(&dsi, 0xf7, 0x0f);
++		mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0xa5, 0xa5);
++		/*
++		 * Refresh rate like Android's s6e3fc3_enable(): that of the current mode -
++		 * in the port the configured one (60 Hz unless someone switches). This way
++		 * the panel keeps its refresh rate across display off/on, sleep and recovery.
++		 */
++	}
++	if (!ctx->bluejay)
++		s6e3fc3_send_refresh(&dsi, ctx->hz);
+ 	s6e3fc3_lhbm_gamma_schreiben(ctx, &dsi);
+ 	/* DSC */
+ 	mipi_dsi_compression_mode_multi(&dsi, true);
+@@ -574,12 +589,15 @@
+ 	guard(mutex)(&ctx->lock);
+ 	if (ctx->powered)
+ 		return 0;
+-	ret = regulator_enable(ctx->vddi);
+-	if (ret)
+-		return ret;
++	if (ctx->vddi) {
++		ret = regulator_enable(ctx->vddi);
++		if (ret)
++			return ret;
++	}
+ 	ret = regulator_enable(ctx->vci);
+ 	if (ret) {
+-		regulator_disable(ctx->vddi);
++		if (ctx->vddi)
++			regulator_disable(ctx->vddi);
+ 		return ret;
+ 	}
+ 	ctx->powered = true;
+@@ -674,7 +692,8 @@
+ 		return 0;
+ 	gpiod_set_value_cansleep(ctx->reset, 1);
+ 	regulator_disable(ctx->vci);
+-	regulator_disable(ctx->vddi);
++	if (ctx->vddi)
++		regulator_disable(ctx->vddi);
+ 	ctx->powered = false;
+ 	ctx->adopted = false;
+ 	return 0;
+@@ -721,7 +740,10 @@
+ 	struct drm_display_mode *mode;
+ 	unsigned int i;
+ 
+-	for (i = 0; i < ARRAY_SIZE(s6e3fc3_modes); i++) {
++	struct s6e3fc3 *ctx = to_s6e3fc3(panel);
++	unsigned int count = ctx->bluejay ? 1 : ARRAY_SIZE(s6e3fc3_modes);
++
++	for (i = 0; i < count; i++) {
+ 		mode = drm_mode_duplicate(connector->dev, &s6e3fc3_modes[i]);
+ 		if (!mode)
+ 			break;
+@@ -763,6 +785,8 @@
+ 	if (hz != 60 && hz != 90)
+ 		return -EINVAL;
+ 	ctx = to_s6e3fc3(panel);
++	if (ctx->bluejay)
++		return hz == 60 ? 0 : -EINVAL;
+ 	dsi.dsi = ctx->dsi;
+ 
+ 	guard(mutex)(&ctx->lock);
+@@ -801,6 +825,8 @@
+ 	if (hz != 60 && hz != 90)
+ 		return -EINVAL;
+ 	ctx = to_s6e3fc3(panel);
++	if (ctx->bluejay)
++		return hz == 60 ? 0 : -EINVAL;
+ 	guard(mutex)(&ctx->lock);
+ 	ctx->hz = hz;
+ 	return 0;
+@@ -914,9 +940,12 @@
+ 	ctx->vci = devm_regulator_get(dev, "vci");
+ 	if (IS_ERR(ctx->vci))
+ 		return dev_err_probe(dev, PTR_ERR(ctx->vci), "vci fehlt\n");
+-	ctx->vddi = devm_regulator_get(dev, "vddi");
+-	if (IS_ERR(ctx->vddi))
+-		return dev_err_probe(dev, PTR_ERR(ctx->vddi), "vddi fehlt\n");
++	ctx->bluejay = of_device_is_compatible(dev->of_node, "samsung,s6e3fc3-6a");
++	if (!ctx->bluejay) {
++		ctx->vddi = devm_regulator_get(dev, "vddi");
++		if (IS_ERR(ctx->vddi))
++			return dev_err_probe(dev, PTR_ERR(ctx->vddi), "vddi fehlt\n");
++	}
+ 
+ 	/* logical 0 = not in reset = pin high, as set by the bootloader */
+ 	ctx->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
+@@ -929,9 +958,11 @@
+ 	 * getting the reset GPIO: a defer after that would otherwise let VCI
+ 	 * drop briefly.
+ 	 */
+-	ret = regulator_enable(ctx->vddi);
+-	if (ret)
+-		return ret;
++	if (ctx->vddi) {
++		ret = regulator_enable(ctx->vddi);
++		if (ret)
++			return ret;
++	}
+ 	ret = regulator_enable(ctx->vci);
+ 	if (ret)
+ 		goto err_vddi;
+@@ -983,12 +1014,14 @@
+ err_vci:
+ 	regulator_disable(ctx->vci);
+ err_vddi:
+-	regulator_disable(ctx->vddi);
++	if (ctx->vddi)
++		regulator_disable(ctx->vddi);
+ 	return ret;
+ }
+ 
+ static const struct of_device_id s6e3fc3_of_match[] = {
+ 	{ .compatible = "samsung,s6e3fc3" },
++	{ .compatible = "samsung,s6e3fc3-6a" },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, s6e3fc3_of_match);

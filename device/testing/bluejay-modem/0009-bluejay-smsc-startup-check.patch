@@ -1,0 +1,46 @@
+--- a/src/oriole-modem
++++ b/src/oriole-modem
+@@ -729,6 +729,7 @@
+             yield wait(0.5)
+         log("SIM: %s, carrier package %s" % (self.sim.get("network", "none"), "taken over" if self.package_set else "missing"))
+         self.publish(version)
++        run_flow(self.compare_smsc(), lambda value, error: log("SMS center comparison failed") if error else None)
+         if not self.imei:
+             GLib.timeout_add_seconds(10, self.refresh_imei)
+         if not self.sim:
+@@ -856,20 +857,22 @@
+         def set_package():
+             e, _ = yield self.channel.ask(0x4600, struct.pack("<I256sI256s", len(sit.CARRIER_PATH), sit.CARRIER_PATH, len(h), h))
+             log("Carrier package %s: error %s" % (m[2][:8], e))
+-            # Compare the modem's SMSC views without logging either number.
+-            e, z = yield self.channel.ask(0x108)
+-            reply = yield self.at_request("AT+CSCA?", 8)
+-            match = re.search(r'\+CSCA: *"([+0-9]+)"', reply or "")
+-            if e == 0 and len(z) >= 3 and 1 <= z[0] <= 12 and len(z) >= z[0] + 1 and match:
+-                n = z[0]
+-                center = z[1:1+n] if z[1] == n-1 else bytes([n]) + z[1:1+n]
+-                digits = "".join("%x%x" % (v & 15, v >> 4) for v in center[2:]).rstrip("f")
+-                equal = digits == match[1].lstrip("+")
+-                log("SMS center comparison: match=%s, SIT digits=%d, AT digits=%d" %
+-                    (equal, len(digits), len(match[1].lstrip("+"))))
+-            else:
+-                log("SMS center comparison unavailable")
+         run_flow(set_package())
++
++    def compare_smsc(self):
++        # Compare the modem's SMSC views without logging either number.
++        e, z = yield self.channel.ask(0x108)
++        reply = yield self.at_request("AT+CSCA?", 8)
++        match = re.search(r'\+CSCA: *"([+0-9]+)"', reply or "")
++        if e == 0 and len(z) >= 3 and 1 <= z[0] <= 12 and len(z) >= z[0] + 1 and match:
++            n = z[0]
++            center = z[1:1+n] if z[1] == n-1 else bytes([n]) + z[1:1+n]
++            digits = "".join("%x%x" % (v & 15, v >> 4) for v in center[2:]).rstrip("f")
++            equal = digits == match[1].lstrip("+")
++            log("SMS center comparison: match=%s, SIT digits=%d, AT digits=%d" %
++                (equal, len(digits), len(match[1].lstrip("+"))))
++        else:
++            log("SMS center comparison unavailable")
+ 
+     # ---- Network ----
+     def set_state(self, new):

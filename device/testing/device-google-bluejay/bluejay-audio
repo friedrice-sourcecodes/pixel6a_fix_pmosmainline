@@ -1,0 +1,143 @@
+#!/bin/sh
+# Bluejay AoC bring-up. Speaker output requires a separately verified
+# Bluejay factory calibration file in the Oriole 12-word format.
+set -eu
+AOC=/sys/devices/platform/19000000.aoc
+CAL=${BLUEJAY_SPEAKER_CAL:-/var/lib/bluejay/speaker.cal}
+READY=/run/bluejay-speaker-ready
+rm -f "$READY"
+
+find_card() {
+	for id in /proc/asound/card*/id; do
+		[ -r "$id" ] || continue
+		[ "$(cat "$id")" = googleaocsndcar ] || continue
+		card=${id%/id}
+		printf '%s\n' "${card##*/card}"
+		return 0
+	done
+	return 1
+}
+
+if ! card=$(find_card); then
+	for module in trusty-core trusty-log trusty-virtio trusty-ipc gsa_aoc mailbox_wc; do
+		modprobe "$module" || echo "bluejay-audio: optional module $module unavailable" >&2
+	done
+	modprobe aoc_core aoc_panic_on_req_timeout=0
+	i=0
+	while [ ! -w "$AOC/firmware" ] && [ "$i" -lt 40 ]; do
+		sleep 0.5
+		i=$((i + 1))
+	done
+	[ -w "$AOC/firmware" ] || { echo "bluejay-audio: AoC firmware interface missing" >&2; exit 1; }
+	[ -r /lib/firmware/aoc.bin ] || { echo "bluejay-audio: aoc.bin missing" >&2; exit 1; }
+	printf '%s\n' aoc.bin > "$AOC/firmware"
+	modprobe aoc_alsa_dev_util
+	modprobe aoc_alsa_dev
+	i=0
+	until card=$(find_card); do
+		[ "$i" -lt 40 ] || { echo "bluejay-audio: AoC card did not appear" >&2; exit 1; }
+		sleep 0.5
+		i=$((i + 1))
+	done
+fi
+
+set_c() {
+	amixer -c "$card" cset "name=$1" "$2" >/dev/null
+}
+
+# Raviole audio-recordC route. Fail if the mandatory capture route is absent.
+set_c 'EP1 TX Mixer INTERNAL_MIC_TX' 1
+# Optional controls vary with firmware and kernel revisions.
+set_c 'Mic Spatial Module Enable' 1 || :
+set_c 'BUILDIN MIC ID CAPTURE LIST' 0,1,2,-1 || :
+set_c 'MIC DC Blocker' 1 || :
+
+# Read this phone's factory calibration from persist without replaying its journal.
+if [ ! -s "$CAL" ] && [ -e /dev/disk/by-partlabel/persist ]; then
+    m=$(mktemp -d)
+    if mount -o ro,noload /dev/disk/by-partlabel/persist "$m"; then
+        if [ -f "$m/audio/speaker.cal" ] && [ "$(stat -c %s "$m/audio/speaker.cal")" = 48 ]; then
+            mkdir -p "$(dirname "$CAL")"
+            install -m 600 "$m/audio/speaker.cal" "$CAL"
+        fi
+        umount "$m"
+    fi
+    rmdir "$m"
+fi
+if [ ! -s "$CAL" ]; then
+    echo "bluejay-audio: microphone routed, factory speaker calibration unavailable"
+    exit 0
+fi
+[ -f "$CAL" ] && [ "$(stat -c %s "$CAL")" = 48 ] || {
+	echo "bluejay-audio: invalid calibration file" >&2
+	exit 1
+}
+set -- $(od -An -v -tu4 "$CAL")
+[ "$#" -eq 12 ] && [ "$1" -gt 0 ] && [ "$2" -eq 1 ] &&
+	[ "$3" -eq $(($1 + $2)) ] && [ "$7" -gt 0 ] && [ "$8" -eq 1 ] &&
+	[ "$9" -eq $(($7 + $8)) ] && [ "$5" -le 17 ] && [ "${11}" -le 17 ] || {
+	echo "bluejay-audio: calibration format or gain invalid" >&2
+	exit 1
+}
+
+be() {
+	printf '0x%02x,0x%02x,0x%02x,0x%02x' $(($1 >> 24 & 255)) $(($1 >> 16 & 255)) $(($1 >> 8 & 255)) $(($1 & 255))
+}
+cal_c() {
+	set_c "$1 DSP1 Protection cd CAL_R" "$(be "$2")"
+	set_c "$1 DSP1 Protection cd CAL_STATUS" "$(be "$3")"
+	set_c "$1 DSP1 Protection cd CAL_CHECKSUM" "$(be "$4")"
+	set_c "$1 DSP1 Protection cd CAL_AMBIENT" "$(be "$5")"
+}
+cal_ok() {
+	amixer -c "$card" cget "name=$1 DSP1 Protection cd CAL_SET_STATUS" 2>/dev/null |
+		grep -q 'values=0x00,0x00,0x00,0x02'
+}
+
+# Require board-specific protection firmware before opening the playback PCM.
+for side in l r; do
+	[ -r "/lib/firmware/cirrus/cs35l41-dsp1-spk-prot-google-bluejay-$side.bin" ] || exit 1
+done
+[ -r /lib/firmware/cirrus/cs35l41-dsp1-spk-prot-google-bluejay.wmfw ] || exit 1
+set_c 'L Analog PCM Volume' 0
+set_c 'R Analog PCM Volume' 0
+set_c 'TDM_0_RX Mixer EP1' 1
+set_c 'TDM_0_RX Format' S32_LE
+set_c 'TDM_0_RX Chan' Four
+set_c 'L PCM Source' DSP
+set_c 'R PCM Source' DSP
+set_c 'L DSP RX1 Source' ASPRX1
+set_c 'L DSP RX2 Source' ASPRX1
+if set_c 'R ASPRX1 Slot Position' 1; then
+	set_c 'R ASPRX2 Slot Position' 0
+	set_c 'R DSP RX1 Source' ASPRX1
+	set_c 'R DSP RX2 Source' ASPRX1
+else
+	set_c 'R DSP RX1 Source' ASPRX2
+	set_c 'R DSP RX2 Source' ASPRX2
+fi
+set_c 'L DRE Switch' 1
+set_c 'R DRE Switch' 1
+for side in L R; do
+	set_c "$side DSP1 Preload Switch" 0
+	set_c "$side DSP1 Firmware" 9
+	set_c "$side DSP1 Preload Switch" 1
+done
+i=0
+until amixer -c "$card" cget 'name=L DSP1 Protection cd CAL_R' >/dev/null 2>&1 &&
+	amixer -c "$card" cget 'name=R DSP1 Protection cd CAL_R' >/dev/null 2>&1; do
+	[ "$i" -lt 25 ] || { echo "bluejay-audio: protection controls missing" >&2; exit 1; }
+	sleep 0.2
+	i=$((i + 1))
+done
+cal_c L "$1" "$2" "$3" "$4"
+cal_c R "$7" "$8" "$9" "${10}"
+# Silence starts the DSP so its calibration status can be checked.
+aplay -q -D "hw:$card,0" -f S16_LE -r 48000 -c 2 -d 2 /dev/zero
+cal_ok L && cal_ok R || { echo "bluejay-audio: calibration rejected" >&2; exit 1; }
+set_c 'L Analog PCM Volume' "$5"
+set_c 'R Analog PCM Volume' "${11}"
+: > "$READY"
+udevadm trigger --action=change "/sys/class/sound/card$card" || :
+/usr/libexec/bluejay-pulse-refresh "$card" || :
+echo "bluejay-audio: speaker protection calibration accepted"

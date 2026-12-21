@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+description="Bluejay mobile network service"
+command=/usr/lib/oriole-modem/oriole-modem
+command_background=true
+pidfile=/run/bluejay-modem.pid
+output_log=/var/log/bluejay-modem.log
+error_log=/var/log/bluejay-modem.log
+
+depend() {
+	need dbus bluejay-modem-firmware
+	use net
+}
+
+start_pre() {
+	install -d -m 700 /run/oriole-modem /var/lib/modem
+}

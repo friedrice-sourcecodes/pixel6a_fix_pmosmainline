@@ -1,0 +1,42 @@
+--- a/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
++++ b/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
+@@ -66,9 +66,36 @@
+ 
+ #include <dt-bindings/leds/common.h>
+ 
+-/* Bluejay uses CS40L26A. The inherited CS40L25A must not bind here. */
+-&haptics {
+-	status = "disabled";
++/* Bluejay uses CS40L26A on the same bus as the inherited haptics node. */
++/delete-node/ &haptics;
++
++&hsi2c_8 {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&hsi2c8_bus>;
++	clock-frequency = <400000>;
++
++	haptics@43 {
++		compatible = "cirrus,cs40l26a";
++		reg = <0x43>;
++		input-device-name = "cs40l26_input";
++		pinctrl-names = "default";
++		pinctrl-0 = <&hapt_amp_irq &hapt_amp_rst &hapt_amp_trig>;
++		interrupt-parent = <&gpa6>;
++		interrupts = <5 IRQ_TYPE_LEVEL_LOW>;
++		reset-gpios = <&gpp24 0 GPIO_ACTIVE_HIGH>;
++		cirrus,bst-dcm-en = <0>;
++		cirrus,pwle-zero-cross-en;
++		cirrus,bst-expl-mode-disable;
++		cirrus,vpbr-enable;
++		cirrus,vpbr-thld-uv = <2800000>;
++		cirrus,bst-ipk-microamp = <4000000>;
++		cirrus,bst-ctl-microvolt = <10000000>;
++		cirrus,f0-default = <0x2A8000>;
++		cirrus,redc-default = <0x68000>;
++		cirrus,pm-active-timeout-ms = <5>;
++		google,reset-recovery-enable;
++	};
+ };
+ 
+ /* Google Bluejay camera-pmic: LM3644 at 0x63, HWEN GPP23[6]. */

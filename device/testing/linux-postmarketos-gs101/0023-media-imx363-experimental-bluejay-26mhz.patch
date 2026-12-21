@@ -1,0 +1,54 @@
+--- a/drivers/media/i2c/imx363.c
++++ b/drivers/media/i2c/imx363.c
+@@ -584,6 +584,7 @@
+ 	struct regulator_bulk_data supplies[IMX363_NUM_SUPPLIES];
+ 	struct regulator_bulk_data bluejay_supplies[6];
+ 	bool bluejay;
++	bool bluejay_26mhz;
+ };
+ 
+ static inline struct imx363 *to_imx363(struct v4l2_subdev *_sd)
+@@ -967,6 +968,19 @@
+ 		return ret;
+ 	}
+ 
++	/* Experimental 26 MHz timing derived from the 24 MHz mode.
++	 * Validate frame timing and CSI errors on Bluejay hardware.
++	 */
++	if (imx363->bluejay_26mhz) {
++		ret = cci_write(imx363->regmap, IMX363_REG_EXCK_FREQ, 0x1a00, NULL);
++		if (!ret)
++			ret = cci_write(imx363->regmap, IMX363_REG_PLL_IVT_MPY, 194, NULL);
++		if (!ret)
++			ret = cci_write(imx363->regmap, IMX363_REG_PLL_IOP_MPY, 206, NULL);
++		if (ret)
++			return ret;
++	}
++
+ 	/* Apply customized values from user */
+ 	ret =  __v4l2_ctrl_handler_setup(imx363->sd.ctrl_handler);
+ 	if (ret)
+@@ -1339,6 +1353,11 @@
+ 	// 	imx363->link_freq_configs = link_freq_configs_19_2;
+ 	// 	imx363->link_freq_menu_items = link_freq_menu_items_19_2;
+ 	// 	break;
++	case 26000000:
++		if (!imx363->bluejay)
++			return -EINVAL;
++		imx363->bluejay_26mhz = true;
++		fallthrough;
+ 	case 24000000:
+ 		imx363->link_freq_configs = link_freq_configs_24;
+ 		imx363->link_freq_menu_items = link_freq_menu_items_24;
+@@ -1389,6 +1408,11 @@
+ 		goto error_endpoint_free;
+ 	}
+ 
++	if (imx363->bluejay_26mhz && imx363->lane_mode_idx != IMX363_4_LANE_MODE) {
++		ret = -EINVAL;
++		goto error_endpoint_free;
++	}
++
+ 	imx363->csi2_flags = ep.bus.mipi_csi2.flags;
+ 
+ 	/* request optional reset pin */

@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Display the Bluejay ambient light sensor in the desktop session."""
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gio, GLib, Gtk
+
+NAME = "net.hadess.SensorProxy"
+PATH = "/net/hadess/SensorProxy"
+
+class Monitor(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.bluejay.LightMonitor")
+        self.bus = None
+        self.claimed = False
+
+    def do_activate(self):
+        if self.get_active_window():
+            self.get_active_window().present()
+            return
+        window = Gtk.ApplicationWindow(application=self, title="Bluejay 조도 센서")
+        window.set_default_size(340, 180)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for edge in ("top", "bottom", "start", "end"):
+            getattr(box, "set_margin_" + edge)(20)
+        self.level = Gtk.Label(label="측정 대기 중")
+        self.level.add_css_class("title-1")
+        self.status = Gtk.Label(label="조도 센서 연결 중")
+        box.append(self.level)
+        box.append(self.status)
+        window.set_child(box)
+        window.present()
+        self.update()
+        GLib.timeout_add_seconds(1, self.update)
+
+    def call(self, iface, method, args=None):
+        return self.bus.call_sync(NAME, PATH, iface, method, args, None,
+                                  Gio.DBusCallFlags.NONE, 1500, None)
+
+    def update(self):
+        try:
+            if self.bus is None:
+                self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            if not self.claimed:
+                self.call(NAME, "ClaimLight")
+                self.claimed = True
+            level = self.call("org.freedesktop.DBus.Properties", "Get",
+                              GLib.Variant("(ss)", (NAME, "LightLevel"))).unpack()[0]
+            self.level.set_text(f"{level:.1f} lux")
+            self.status.set_text("주변 밝기 측정 중")
+        except GLib.Error:
+            self.level.set_text("측정 대기 중")
+            self.status.set_text("센서 연결 또는 권한 확인 중")
+            self.claimed = False
+        return GLib.SOURCE_CONTINUE
+
+    def do_shutdown(self):
+        if self.bus and self.claimed:
+            try:
+                self.call(NAME, "ReleaseLight")
+            except GLib.Error:
+                pass
+        Gtk.Application.do_shutdown(self)
+
+Monitor().run(None)

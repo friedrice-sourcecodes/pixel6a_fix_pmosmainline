@@ -1,0 +1,13 @@
+--- a/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
++++ b/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
+@@ -56,3 +56,10 @@
+ &cs35l41_r {
+ 	cirrus,subsystem-id = "google-bluejay";
+ };
++
++/*
++ * Google gs101-cp-s5200-sit.dtsi names the modem s5123 and uses
++ * the same reserved regions and GPIOs as this GS101 CPIF description.
++ * CPIF remains blacklisted until explicitly loaded for validation.
++ */
++#include "gs101-oriole-modem.dtsi"

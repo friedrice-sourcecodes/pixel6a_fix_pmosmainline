@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Connect Plasma's CallAudio interface to Bluejay's hostless call audio."""
+import os
+import signal
+from gi.repository import Gio, GLib
+
+NAME = "org.mobian_project.CallAudio"
+PATH = "/org/mobian_project/CallAudio"
+TARGET = "org.oriole.Call"
+TARGET_PATH = "/org/oriole/Call"
+XML = """<node><interface name="org.mobian_project.CallAudio">
+<method name="SelectMode"><arg type="u" direction="in"/><arg type="b" direction="out"/></method>
+<method name="EnableSpeaker"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
+<method name="MuteMic"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
+<property name="AudioMode" type="u" access="read"/>
+<property name="SpeakerState" type="u" access="read"/>
+<property name="MicState" type="u" access="read"/>
+</interface></node>"""
+
+def main():
+    session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    flags = Gio.DBusCallFlags.NONE
+    def call(method, args=None):
+        return system.call_sync(TARGET, TARGET_PATH, TARGET, method, args, None, flags, 3000, None)
+    def properties():
+        try:
+            active, speaker, muted = call("State").unpack()
+            return {"AudioMode": int(active), "SpeakerState": int(speaker), "MicState": int(not muted)}
+        except GLib.Error:
+            return {"AudioMode": 255, "SpeakerState": 255, "MicState": 255}
+    state = properties()
+    def refresh():
+        new = properties()
+        changed = {k: GLib.Variant("u", v) for k, v in new.items() if state[k] != v}
+        state.update(new)
+        if changed:
+            session.emit_signal(None, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                                GLib.Variant("(sa{sv}as)", (NAME, changed, [])))
+        return GLib.SOURCE_CONTINUE
+    def method(_bus, _sender, _path, _iface, name, args, invocation):
+        value = args.unpack()[0]
+        ok = True
+        try:
+            if name == "SelectMode":
+                ok = value in (0, 1)
+            elif name == "EnableSpeaker":
+                call("Speaker", GLib.Variant("(b)", (value,)))
+            elif name == "MuteMic":
+                call("Mute", GLib.Variant("(b)", (value,)))
+        except GLib.Error:
+            ok = False
+        invocation.return_value(GLib.Variant("(b)", (ok,)))
+        refresh()
+    def prop(_bus, _sender, _path, _iface, name):
+        return GLib.Variant("u", state[name])
+    info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
+    session.register_object(PATH, info, method, prop, None)
+    def changed(*_args):
+        GLib.idle_add(refresh)
+    system.signal_subscribe(TARGET, TARGET, "Changed", TARGET_PATH, None, flags, changed)
+    def dbus(method, args):
+        return session.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                 "org.freedesktop.DBus", method, args, None, flags, 3000, None)
+    def acquire():
+        result = dbus("RequestName", GLib.Variant("(su)", (NAME, 4))).unpack()[0]
+        if result == 1:
+            return GLib.SOURCE_REMOVE
+        # The stock daemon may have been activated before desktop autostart.
+        # Only replace that daemon while the Bluejay call service is idle.
+        try:
+            owner = dbus("GetNameOwner", GLib.Variant("(s)", (NAME,))).unpack()[0]
+            pid = dbus("GetConnectionUnixProcessID", GLib.Variant("(s)", (owner,))).unpack()[0]
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = f.read().split(b"\0")
+            if any(a.endswith(b"/bluejay-callaudio") for a in args):
+                loop.quit()
+            elif any(a.endswith(b"/callaudiod") for a in args):
+                active, _, _ = call("State").unpack()
+                if not active:
+                    os.kill(pid, signal.SIGTERM)
+        except (GLib.Error, OSError):
+            pass
+        return GLib.SOURCE_CONTINUE
+    loop = GLib.MainLoop()
+    if acquire():
+        GLib.timeout_add_seconds(3, acquire)
+    loop.run()
+
+if __name__ == "__main__":
+    main()

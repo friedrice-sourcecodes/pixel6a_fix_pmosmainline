@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Show a black fullscreen surface while the call proximity sensor is near."""
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gtk
+
+class Shade(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.bluejay.ScreenShade")
+
+    def do_activate(self):
+        window = Gtk.ApplicationWindow(application=self)
+        window.set_decorated(False)
+        window.set_deletable(False)
+        css = Gtk.CssProvider()
+        css.load_from_data(b"window, .bluejay-shade { background-color: #000000; }")
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        surface = Gtk.Box()
+        surface.add_css_class("bluejay-shade")
+        window.set_child(surface)
+        window.fullscreen()
+        window.present()
+
+Shade().run(None)

@@ -81,7 +81,7 @@ while :; do
 	for zone in /sys/class/thermal/thermal_zone*; do
 		[ -r "$zone/type" ] || continue
 		case "$(cat "$zone/type")" in
-			cpu-*-thermal|gpu-thermal|isp-thermal|tpu-thermal) ;;
+			cpu-*-thermal|big-thermal|mid-thermal|little-thermal|gpu-thermal|g3d-thermal|isp-thermal|tpu-thermal) ;;
 			*) continue ;;
 		esac
 		temp=$(cat "$zone/temp" 2>/dev/null || echo 0)

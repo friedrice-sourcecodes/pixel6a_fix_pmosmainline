@@ -1,0 +1,11 @@
+--- a/src/oriole-modem
++++ b/src/oriole-modem
+@@ -1631,7 +1631,7 @@
+                     # LG U+ LTE may reject the SIT submission while the modem's
+                     # text-mode SMS interface can select its provisioned route.
+                     # Only retry a single part after an explicit rejection.
+-                    if route == "CS" and reason == 111 and self.net.get("plmn") == "45006" and len(parts) == 1:
++                    if route == "CS" and reason == 111 and self.sim.get("network") == "45006" and len(parts) == 1:
+                         result = yield self.at_sms_request(g("Number"), g("Text"), g("DeliveryReportRequest"))
+                         log("SMS AT fallback: %s" % result)
+                         if result == "unknown":

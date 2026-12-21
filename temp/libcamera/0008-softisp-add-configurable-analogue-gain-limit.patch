@@ -1,0 +1,44 @@
+--- a/src/ipa/softisp/algorithms/agc.h
++++ b/src/ipa/softisp/algorithms/agc.h
+@@ -38,6 +38,7 @@
+ 	/* Longer frames in the dark, beyond the frame length of the mode */
+ 	utils::Duration maxFrameDuration_;
+ 	double longFrameGain_ = 4.0;
++	double maxAnalogueGain_ = 0.0;
+ 	int32_t frameLengthMax_ = 0;
+ };
+ 
+--- a/src/ipa/softisp/algorithms/agc.cpp
++++ b/src/ipa/softisp/algorithms/agc.cpp
+@@ -105,6 +105,9 @@
+ 	if (maxFrameDuration)
+ 		maxFrameDuration_ = *maxFrameDuration * 1us;
+ 	longFrameGain_ = tuningData["longFrameGain"].get<double>(longFrameGain_);
++	maxAnalogueGain_ = tuningData["maxAnalogueGain"].get<double>(0.0);
++	if (maxAnalogueGain_ < 0.0)
++		return -EINVAL;
+ 
+ 	return 0;
+ }
+@@ -137,6 +140,12 @@
+ 	const auto &config = context.configuration.agc;
+ 	int32_t &exposure = frameContext.sensor.exposure;
+ 	double &again = frameContext.sensor.gain;
++
++	const double maxGain = maxAnalogueGain_ > 0.0
++		? std::clamp(maxAnalogueGain_, config.againMin, config.againMax)
++		: config.againMax;
++	again = std::clamp(again, config.againMin, maxGain);
++	context.activeState.agc.again = again;
+ 
+ 	double error = kExposureOptimal - exposureMSV;
+ 
+@@ -209,7 +218,7 @@
+ 	exposure = std::clamp(exposure, config.exposureMin,
+ 			      longFrames ? frameLength - config.exposureMargin
+ 					 : config.exposureMax);
+-	again = std::clamp(again, config.againMin, config.againMax);
++	again = std::clamp(again, config.againMin, maxGain);
+ 
+ 	context.activeState.agc.exposure = exposure;
+ 	context.activeState.agc.again = again;

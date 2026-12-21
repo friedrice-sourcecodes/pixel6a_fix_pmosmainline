@@ -1,0 +1,77 @@
+--- a/arch/arm64/boot/dts/exynos/google/gs101-bluejay-camera.dtsi
++++ b/arch/arm64/boot/dts/exynos/google/gs101-bluejay-camera.dtsi
+@@ -217,3 +217,74 @@
+         };
+     };
+ };
++
++/* Bluejay main camera. Link 0 and four lanes are an experimental
++ * routing hypothesis. The stock sensor uses CIS_CLK3 at 26 MHz.
++ */
++&bluejay_camera_pmic {
++    regulators {
++        bluejay_rear_ldo3: ldo3 {
++            regulator-name = "bluejay_rear_ldo3";
++            regulator-min-microvolt = <1200000>;
++            regulator-max-microvolt = <3750000>;
++        };
++        bluejay_rear_ldo4: ldo4 {
++            regulator-name = "bluejay_rear_ldo4";
++            regulator-min-microvolt = <1200000>;
++            regulator-max-microvolt = <3750000>;
++        };
++        bluejay_rear_ldo7: ldo7 {
++            regulator-name = "bluejay_rear_ldo7";
++            regulator-min-microvolt = <1200000>;
++            regulator-max-microvolt = <3750000>;
++        };
++    };
++};
++
++&usi1 {
++    samsung,mode = <USI_MODE_I2C>;
++    status = "okay";
++};
++
++&hsi2c_1 {
++    status = "okay";
++    clock-frequency = <950000>;
++    pinctrl-names = "default";
++    pinctrl-0 = <&hsi2c1_bus &sensor_mclk4_fn>;
++
++    bluejay_imx363: sensor@10 {
++        compatible = "sony,imx363";
++        reg = <0x10>;
++        clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK3>;
++        clock-frequency = <26000000>;
++        reset-gpios = <&gpp2 2 GPIO_ACTIVE_LOW>;
++        vio-supply = <&bluejay_cam_ldo15>;
++        vdd3-supply = <&bluejay_rear_ldo3>;
++        vdd7-supply = <&bluejay_rear_ldo7>;
++        vana-supply = <&bluejay_rear_ldo1>;
++        vdd4-supply = <&bluejay_rear_ldo4>;
++        vdig-supply = <&bluejay_rear_ldo6>;
++        orientation = <1>;
++        rotation = <270>;
++
++        port {
++            bluejay_imx363_ep: endpoint {
++                remote-endpoint = <&bluejay_csis_in0>;
++                data-lanes = <1 2 3 4>;
++                link-frequencies = /bits/ 64 <636000000>;
++            };
++        };
++    };
++};
++
++&csis {
++    ports {
++        port@0 {
++            reg = <0>;
++            bluejay_csis_in0: endpoint {
++                remote-endpoint = <&bluejay_imx363_ep>;
++                data-lanes = <1 2 3 4>;
++            };
++        };
++    };
++};

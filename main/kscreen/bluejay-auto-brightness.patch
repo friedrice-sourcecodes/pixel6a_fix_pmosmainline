@@ -1,0 +1,74 @@
+--- a/kcm/ui/OutputPanel.qml
++++ b/kcm/ui/OutputPanel.qml
+@@ -4,6 +4,8 @@
+     SPDX-License-Identifier: GPL-2.0-or-later
+ */
+ import QtCore
++import Qt.labs.folderlistmodel
++import Qt.labs.settings as LabSettings
+ import QtQuick
+ import QtQuick.Layouts
+ import QtQuick.Controls as QQC2
+@@ -26,6 +28,27 @@
+     readonly property var colorProfileSource: hdrActive ? element.hdrColorProfileSource : element.colorProfileSource
+ 
+     signal reorder()
++
++    // Bluejay controls brightness in its session policy service.
++    // Watch the same files used by the policy toggle.
++    LabSettings.Settings {
++        id: bluejaySettings
++        category: "Bluejay"
++        fileName: StandardPaths.writableLocation(StandardPaths.ConfigLocation).toString().replace("file://", "") + "/bluejay-display.conf"
++        property bool automaticBrightness: true
++    }
++    FolderListModel {
++        id: bluejayManaged
++        folder: StandardPaths.writableLocation(StandardPaths.ConfigLocation)
++        nameFilters: ["bluejay-auto-brightness-managed"]
++        showDirs: false
++    }
++    FolderListModel {
++        id: bluejayDisabled
++        folder: StandardPaths.writableLocation(StandardPaths.ConfigLocation)
++        nameFilters: ["bluejay-auto-brightness-disabled"]
++        showDirs: false
++    }
+ 
+     Kirigami.FormGroup {
+         Kirigami.FormEntry {
+@@ -534,7 +557,8 @@
+ 
+         Kirigami.FormEntry {
+             id: brightnessEntry
+-            visible: root.hdrActive || (element.capabilities & KScreen.Output.Capability.BrightnessControl)
++            visible: !(bluejayManaged.count > 0 && bluejayDisabled.count === 0)
++                     && (root.hdrActive || (element.capabilities & KScreen.Output.Capability.BrightnessControl))
+             contentItem: RowLayout {
+                 id: brightnessRow
+                 Layout.fillWidth: true
+@@ -572,13 +596,21 @@
+         }
+ 
+         Kirigami.FormEntry {
+-            visible: brightnessEntry.visible && (element.capabilities & KScreen.Output.Capability.AutomaticBrightness)
++            visible: bluejayManaged.count > 0 || (brightnessEntry.visible && (element.capabilities & KScreen.Output.Capability.AutomaticBrightness))
+             contentItem: QQC2.CheckBox {
+                 // Set the same limit as the device ComboBox
+                 Layout.maximumWidth: Kirigami.Units.gridUnit * 14
+                 text: i18n("Automatically adapt to environment")
+-                checked: element.automaticBrightness
+-                onToggled: element.automaticBrightness = !element.automaticBrightness
++                checked: bluejayManaged.count > 0 ? bluejayDisabled.count === 0 : element.automaticBrightness
++                onClicked: {
++                    if (bluejayManaged.count > 0) {
++                        bluejaySettings.automaticBrightness = !checked
++                        bluejaySettings.automaticBrightness = checked
++                        bluejaySettings.sync()
++                    } else {
++                        element.automaticBrightness = checked
++                    }
++                }
+             }
+             trailingItems: Kirigami.ContextualHelpButton {
+                 toolTipText: i18nc("@info:tooltip", "Automatically adjust the screen’s brightness based on the lighting level of the environment, as detected by the device’s ambient light sensor. If you adjust the brightness manually, those adjustments will be remembered and taken into account.")

@@ -1,0 +1,49 @@
+--- a/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
++++ b/arch/arm64/boot/dts/exynos/google/gs101-bluejay.dts
+@@ -63,3 +63,46 @@
+  * CPIF remains blacklisted until explicitly loaded for validation.
+  */
+ #include "gs101-oriole-modem.dtsi"
++
++#include <dt-bindings/leds/common.h>
++
++/* Bluejay uses CS40L26A. The inherited CS40L25A must not bind here. */
++&haptics {
++	status = "disabled";
++};
++
++/* Google Bluejay camera-pmic: LM3644 at 0x63, HWEN GPP23[6]. */
++&usi7 {
++	samsung,mode = <USI_MODE_I2C>;
++	status = "okay";
++};
++
++&hsi2c_7 {
++	status = "okay";
++	flash-led@63 {
++		compatible = "ti,lm3644";
++		reg = <0x63>;
++		enable-gpios = <&gpp23 6 GPIO_ACTIVE_HIGH>;
++
++		led {
++			function = LED_FUNCTION_TORCH;
++			color = <LED_COLOR_ID_WHITE>;
++			/* Conservative initial limit, pending board validation. */
++			led-max-microamp = <50000>;
++		};
++	};
++};
++
++/ {
++	bluejay_battery: battery {
++		compatible = "simple-battery";
++		/* Google Bluejay battery capacity, in microamp-hours. */
++		charge-full-design-microamp-hours = <4306000>;
++	};
++};
++
++&hsi2c_12 {
++	fuel-gauge@36 {
++		monitored-battery = <&bluejay_battery>;
++	};
++};

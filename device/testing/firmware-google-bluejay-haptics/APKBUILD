@@ -1,0 +1,32 @@
+# Local firmware extracted from the Pixel 6a vendor image.
+pkgname=firmware-google-bluejay-haptics
+pkgver=1
+pkgrel=1
+install="bluejay-haptics.post-install bluejay-haptics.post-upgrade bluejay-haptics.post-deinstall"
+pkgdesc="Google Pixel 6a CS40L26 haptic firmware"
+url="https://developers.google.com/android/images"
+arch="aarch64"
+license="proprietary"
+options="!check !strip !archcheck"
+source="
+	cs40l26-dvl.bin
+	cs40l26-svc.bin
+	cs40l26.bin
+	cs40l26.wmfw
+	bluejay-haptics.initd
+"
+package() {
+    for file in cs40l26.wmfw cs40l26.bin cs40l26-svc.bin cs40l26-dvl.bin; do
+        install -Dm644 "$srcdir/$file" "$pkgdir/lib/firmware/$file"
+    done
+    install -Dm755 "$srcdir/bluejay-haptics.initd" "$pkgdir/etc/init.d/bluejay-haptics"
+}
+
+
+sha512sums="
+66968ef5ba5353bfdfdc2b09e0d6cf75bc38ef85dcf4aa02cf34e98e3aa176d42d9022fd4784095080d1c1aa3365ac3dd8f74e22f6d57fea8651bd7663d7afc2  cs40l26-dvl.bin
+772490ae808bf6865acfec705feb76e1f952f692439367e382c23d1c13a858c342ef4a935e434d4bc65547919c2594d8d6b91988c9c690ee894dc1bfe1669cc0  cs40l26-svc.bin
+0189345249732d30ac2ed35d10958a39cf0f4dc8a3d4f6f7bff571f7c6ce0c3c03548a21226d77f583f234c252eb59a2d5c99fad9ca36d57b771e7b2057bbe62  cs40l26.bin
+5727f95e5b3e868ea0d379e18bfe47d7fd4cc75ec39cf1f73c5464c84e82feaffbd0f14f0d0f8424c683611ddfd94643d46c839d7d32d61d4905e4ff23c695c8  cs40l26.wmfw
+cf0f84de420b67d028d03f6425a3a809660bb8ad40ea4a6dbe6ce30e16c788ed29d6bf9594341646c46a9626f898b017e08c19c4250ebecec2961b68ae600175  bluejay-haptics.initd
+"

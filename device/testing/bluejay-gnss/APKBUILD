@@ -1,0 +1,41 @@
+pkgname=bluejay-gnss
+pkgver=0.1
+pkgrel=12
+pkgdesc="Bluejay GNSS NMEA bridge for GeoClue"
+url="https://github.com/derekross/omamobile"
+arch="noarch"
+license="MIT AND GPL-2.0-or-later"
+depends="python3 geoclue util-linux coreutils"
+options="!check"
+source="
+	bluejay-gnss-nmea
+	bluejay-gnss-nmea.initd
+	90-bluejay-gnss.conf
+	LICENSE
+	bluejay-gnss-logdw.py
+	bluejay-gnss-runtime
+	bluejay-gnss-runtime.initd
+	LICENSE-GPL-2.0
+"
+
+package() {
+    install -Dm755 "$srcdir/bluejay-gnss-runtime" "$pkgdir/usr/libexec/bluejay-gnss-runtime"
+    install -Dm755 "$srcdir/bluejay-gnss-logdw.py" "$pkgdir/usr/libexec/bluejay-gnss-logdw"
+    install -Dm755 "$srcdir/bluejay-gnss-runtime.initd" "$pkgdir/etc/init.d/bluejay-gnss-runtime"
+    install -Dm644 "$srcdir/LICENSE-GPL-2.0" "$pkgdir/usr/share/licenses/bluejay-gnss/LICENSE-GPL-2.0"
+    install -Dm755 "$srcdir/bluejay-gnss-nmea" "$pkgdir/usr/libexec/bluejay-gnss-nmea"
+    install -Dm755 "$srcdir/bluejay-gnss-nmea.initd" "$pkgdir/etc/init.d/bluejay-gnss-nmea"
+    install -Dm644 "$srcdir/90-bluejay-gnss.conf" "$pkgdir/etc/geoclue/conf.d/90-bluejay-gnss.conf"
+    install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/bluejay-gnss/LICENSE"
+}
+
+sha512sums="
+88d52d89f0fe7b77633b43f47d105dbc4f468045162fc0c676c945f86a5cf168f2b43b79aa0e0f4c55e6d7182e04ae858572dc222e12b4ff64da85231d2d66c8  bluejay-gnss-nmea
+849337d6ecfb2454a3b76eeed8ba430115c3f29f6953d55fe15e63d4c21ed46b0f65e2e830a8e72ef6faea387fb2bf74ebb612f569a529a8634b4bee06a8d7c1  bluejay-gnss-nmea.initd
+15630af4ded6f7f00aa5e165354b5830023de75ba28e23e92f08045a6a41b9ce95a99ee9e261cf7e1228832c1a8254b21b6e10e0c9e12d831b6ade3fe509b38c  90-bluejay-gnss.conf
+c80279adc2a1c6f229d55ff3cf949b6db5834706e0bb50229ea8b34d188546ea7b6d80bae87f8f0f07cfe68d183a033fe60b7fe26c2b3e299b2f04ef88e65e30  LICENSE
+631c3444aca38360597a7cfc905c5db632f9e792a69db491d2b8d3557bcb87663f6826cc89436133dc77c650b4b91bd581882ad49c82e44fcf7a7f6b259864f9  bluejay-gnss-logdw.py
+b682b6e5ab5df6ba984f865c3ea57a8f5061669cd912b2532b9e22065621bbd2e10c4ddcbb56429eb3e9e0bee60c0a3fd2f5971c3963ba2b0669b9fb6e6c978b  bluejay-gnss-runtime
+f0238110b678a910acea87f1424c3ef3b1eb66550b428d25e7c6b26030716e9347ab8557c0e845a9453a4b618b035aafd51f5a12b53313e00ed840310b9097c8  bluejay-gnss-runtime.initd
+fb956f64a9d0647514d7bd868747c46842e9e3b10ad1b3ff8f18908b9986fded8928e55d3d23b43676c918e971f0d9b7f60f2fef8941fb867a43422c31bc4655  LICENSE-GPL-2.0
+"

@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=Toggle Bluejay Auto Rotation
+Name[ko]=Bluejay 자동회전 전환
+Exec=/usr/libexec/bluejay-rotation --toggle
+Icon=object-rotate-left
+Terminal=false
+Categories=Settings;HardwareSettings;
+Actions=Enable;Disable;
+
+[Desktop Action Enable]
+Name=Enable auto rotation
+Name[ko]=자동회전 켜기
+Exec=/usr/libexec/bluejay-rotation --enable
+
+[Desktop Action Disable]
+Name=Disable auto rotation
+Name[ko]=자동회전 끄기
+Exec=/usr/libexec/bluejay-rotation --disable

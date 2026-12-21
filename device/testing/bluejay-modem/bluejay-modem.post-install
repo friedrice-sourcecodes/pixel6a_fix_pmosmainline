@@ -1,0 +1,15 @@
+#!/bin/sh
+# Activate the Bluejay replacement only after the private runtime is installed.
+[ -x /usr/lib/oriole-modem/android/vendor/bin/cbd ] || exit 0
+S=/usr/share/dbus-1/system-services/org.freedesktop.ModemManager1.service
+if [ -f "$S" ] && [ ! -e "$S.disabled-bluejay" ]; then
+    mv "$S" "$S.disabled-bluejay"
+    dbus-send --system --type=method_call --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || :
+fi
+if [ -e /etc/runlevels/default/modemmanager ]; then
+    install -d /var/lib/bluejay-modem
+    touch /var/lib/bluejay-modem/restore-modemmanager
+    rc-update del modemmanager default || :
+fi
+rc-update add bluejay-modem default || :
+rc-update add bluejay-call-audio default || :

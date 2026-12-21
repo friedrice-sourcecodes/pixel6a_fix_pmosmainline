@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Bluejay Call Audio
+Exec=/usr/libexec/bluejay-callaudio
+Terminal=false
+X-KDE-autostart-phase=0
+NoDisplay=true

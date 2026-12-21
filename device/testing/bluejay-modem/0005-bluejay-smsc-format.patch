@@ -1,0 +1,26 @@
+--- a/src/oriole-modem
++++ b/src/oriole-modem
+@@ -1495,13 +1495,21 @@
+         try:
+             # without an SMS center the modem reports "sent", but the SMS is lost
+             e, z = yield self.channel.ask(0x108)
+-            if e != 0 or len(z) < 3 or not 2 <= z[0] <= 12:
++            if e != 0 or len(z) < 2 or not 1 <= z[0] <= 12 or len(z) < 1 + z[0]:
+                 raise ModemError("Core.Failed", "no SMS center in the SIM")
++            # GET_SMSC may return either a length-prefixed RP address or
++            # just its TOA and digits. SEND_SMS always needs the RP length.
++            n = z[0]
++            smsc = z[1:1 + n] if z[1] == n - 1 else bytes([n]) + z[1:1 + n]
++            if len(smsc) < 2 or len(smsc) > 12 or smsc[0] != len(smsc) - 1:
++                raise ModemError("Core.Failed", "invalid SMS center address")
++            log("SMS center format normalized (%d bytes)" % len(smsc))
+             parts = list(sms.write(g("Number"), g("Text"), time.time_ns() // 1000000 & 255, g("DeliveryReportRequest")))
+             for index, p in enumerate(parts):
+                 more = index + 1 < len(parts)
+                 d = bytearray(0x10F)
+-                d[13:14 + z[0]] = z[:1 + z[0]]
++                d[13] = len(smsc)
++                d[14:14 + len(smsc)] = smsc
+                 d[26] = len(p)
+                 d[27:27 + len(p)] = p
+                 e = None

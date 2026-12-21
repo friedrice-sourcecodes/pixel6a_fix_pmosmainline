@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+description="Route Bluejay GPIO volume keys to the active audio session"
+command=/usr/libexec/bluejay-volume-keys
+command_background=true
+output_log=/var/log/bluejay-volume-keys.log
+error_log=/var/log/bluejay-volume-keys.log
+pidfile=/run/bluejay-volume-keys.pid
+
+depend() {
+	need dev dbus
+	after udev elogind bluejay-audio
+}

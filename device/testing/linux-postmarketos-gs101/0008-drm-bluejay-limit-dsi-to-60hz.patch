@@ -1,0 +1,22 @@
+--- a/drivers/gpu/drm/gs101/gs101_dsim.c
++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
+@@ -1466,7 +1466,8 @@
+ 	/* 0 = wieder dem Modus folgen */
+ 	if (hz && gs101_dsim_rate_idx(hz) < 0)
+ 		return -EINVAL;
+-	if (hz == GS101_HZ_90 && READ_ONCE(gs101_nur_60hz))
++	if (hz == GS101_HZ_90 && (READ_ONCE(gs101_nur_60hz) ||
++				 of_machine_is_compatible("google,gs101-bluejay")))
+ 		return -EPERM;
+ 	ret = gs101_dsim_switch_rate(dsim, hz);
+ 	return ret ?: len;
+@@ -1675,6 +1676,9 @@
+ 
+ 	BUILD_BUG_ON(ARRAY_SIZE(rates) != GS101_RATES);
+ 	for (i = 0; i < ARRAY_SIZE(rates); i++) {
++		/* Bluejay only has a validated 60 Hz timing sequence. */
++		if (i && of_machine_is_compatible("google,gs101-bluejay"))
++			break;
+ 		idx = gs101_dsim_rate_idx(rates[i]);
+ 		if (idx < 0)
+ 			return idx;

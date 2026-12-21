@@ -1,0 +1,93 @@
+--- a/drivers/media/i2c/imx386.c
++++ b/drivers/media/i2c/imx386.c
+@@ -452,6 +452,7 @@
+ 	struct regmap *regmap;
+ 	struct gpio_desc *reset_gpio;
+ 	struct regulator_bulk_data *supplies;
++	struct regulator *bluejay_vio;
+ 
+ 	struct v4l2_subdev sd;
+ 	struct media_pad pad;
+@@ -745,10 +746,58 @@
+ 	.init_state = imx386_init_state,
+ };
+ 
++/* Bluejay stock LWIS order: LDO15, LDO1, LDO6, reset, MCLK. */
++static int imx386_bluejay_power_on(struct imx386 *sensor)
++{
++	int ret;
++
++	ret = regulator_enable(sensor->bluejay_vio);
++	if (ret)
++		return ret;
++	usleep_range(1000, 2000);
++	ret = regulator_enable(sensor->supplies[0].consumer);
++	if (ret)
++		goto disable_vio;
++	usleep_range(1000, 2000);
++	ret = regulator_enable(sensor->supplies[1].consumer);
++	if (ret)
++		goto disable_vdd1;
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(sensor->reset_gpio, 0);
++	usleep_range(1000, 2000);
++	ret = clk_prepare_enable(sensor->clk);
++	if (ret)
++		goto assert_reset;
++	usleep_range(5000, 6000);
++	return 0;
++
++assert_reset:
++	gpiod_set_value_cansleep(sensor->reset_gpio, 1);
++	regulator_disable(sensor->supplies[1].consumer);
++disable_vdd1:
++	regulator_disable(sensor->supplies[0].consumer);
++disable_vio:
++	regulator_disable(sensor->bluejay_vio);
++	return ret;
++}
++
+ static int imx386_power_off(struct device *dev)
+ {
+ 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+ 	struct imx386 *imx386 = to_imx386(sd);
++
++	if (imx386->bluejay_vio) {
++		clk_disable_unprepare(imx386->clk);
++		usleep_range(1000, 2000);
++		gpiod_set_value_cansleep(imx386->reset_gpio, 1);
++		usleep_range(1000, 2000);
++		regulator_disable(imx386->supplies[1].consumer);
++		usleep_range(1000, 2000);
++		regulator_disable(imx386->supplies[0].consumer);
++		usleep_range(1000, 2000);
++		regulator_disable(imx386->bluejay_vio);
++		return 0;
++	}
+ 
+ 	gpiod_set_value_cansleep(imx386->reset_gpio, 1);
+ 	pinctrl_pm_select_sleep_state(dev);
+@@ -766,6 +815,9 @@
+ 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+ 	struct imx386 *imx386 = to_imx386(sd);
+ 	int ret;
++
++	if (imx386->bluejay_vio)
++		return imx386_bluejay_power_on(imx386);
+ 
+ 	ret = regulator_enable(imx386->supplies[0].consumer);
+ 	if (ret)
+@@ -944,6 +996,13 @@
+ 					    imx386_supplies, &imx386->supplies);
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "regulators\n");
++
++	if (of_machine_is_compatible("google,gs101-bluejay")) {
++		imx386->bluejay_vio = devm_regulator_get(dev, "vif");
++		if (IS_ERR(imx386->bluejay_vio))
++			return dev_err_probe(dev, PTR_ERR(imx386->bluejay_vio),
++					     "vif regulator\n");
++	}
+ 
+ 	imx386->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
+ 	if (IS_ERR(imx386->reset_gpio))
