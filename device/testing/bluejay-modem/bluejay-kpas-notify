@@ -1,37 +1,139 @@
 #!/usr/bin/env python3
-"""Show newly received Bluejay KPAS alerts in the desktop session."""
+"""Show Bluejay KPAS alerts using inotify, without an idle polling timer."""
+import ctypes
 import html
 import json
+import logging
 import os
+import select
+import struct
 import subprocess
 import time
 
 DIRECTORY = "/run/bluejay-kpas"
+IN_CLOSE_WRITE = 0x00000008
+IN_MOVED_TO = 0x00000080
+IN_CREATE = 0x00000100
+IN_DELETE = 0x00000200
+IN_MOVED_FROM = 0x00000040
+IN_DELETE_SELF = 0x00000400
+IN_MOVE_SELF = 0x00000800
+IN_Q_OVERFLOW = 0x00004000
+IN_IGNORED = 0x00008000
+EVENT = struct.Struct("=iIII")
+RETRY_DELAYS = (2, 10, 30)
 
 
-def poll(directory, seen, now, notify):
-    try:
-        names = sorted(os.listdir(directory))
-    except FileNotFoundError:
-        return
-    for name in names:
-        if not name.endswith(".json") or name in seen:
-            continue
-        path = os.path.join(directory, name)
+class Watcher:
+    def __init__(self, directory):
+        self.directory = directory
+        self.parent = os.path.dirname(directory)
+        self.basename = os.path.basename(directory)
+        libc = ctypes.CDLL(None, use_errno=True)
+        self.init = libc.inotify_init1
+        self.init.argtypes = [ctypes.c_int]
+        self.init.restype = ctypes.c_int
+        self.add = libc.inotify_add_watch
+        self.add.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+        self.add.restype = ctypes.c_int
+        self.remove = libc.inotify_rm_watch
+        self.remove.argtypes = [ctypes.c_int, ctypes.c_int]
+        self.remove.restype = ctypes.c_int
+        self.fd = self.init(os.O_CLOEXEC | os.O_NONBLOCK)
+        if self.fd < 0:
+            raise OSError(ctypes.get_errno(), "inotify_init1")
         try:
-            if now - os.stat(path).st_mtime > 600:
-                seen.add(name)
-                continue
-            with open(path, encoding="utf-8") as f:
-                alert = json.load(f)
-            text = alert["text"]
-            if not isinstance(text, str) or not text or len(text) > 2000:
-                seen.add(name)
-                continue
-            notify(html.escape(text))
-            seen.add(name)
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-            continue
+            self.parent_wd = self.watch(self.parent, IN_CREATE | IN_MOVED_TO | IN_DELETE | IN_MOVED_FROM)
+            self.child_wd = None
+            self.attach()
+        except BaseException:
+            os.close(self.fd)
+            raise
+
+    def watch(self, path, mask):
+        wd = self.add(self.fd, os.fsencode(path), mask)
+        if wd < 0:
+            raise OSError(ctypes.get_errno(), "inotify_add_watch", path)
+        return wd
+
+    def attach(self):
+        if self.child_wd is not None:
+            return
+        try:
+            self.child_wd = self.watch(self.directory, IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF)
+        except FileNotFoundError:
+            pass
+
+    def detach(self):
+        if self.child_wd is not None:
+            self.remove(self.fd, self.child_wd)
+            self.child_wd = None
+
+    def scan(self):
+        try:
+            return [n for n in os.listdir(self.directory) if n.endswith(".json")]
+        except FileNotFoundError:
+            return []
+
+    def events(self, timeout=None):
+        if not select.select([self.fd], [], [], timeout)[0]:
+            return []
+        try:
+            data = os.read(self.fd, 65536)
+        except BlockingIOError:
+            return []
+        names, offset = [], 0
+        while offset + EVENT.size <= len(data):
+            wd, mask, _, size = EVENT.unpack_from(data, offset)
+            offset += EVENT.size
+            name = os.fsdecode(data[offset:offset + size].split(b"\0", 1)[0])
+            offset += size
+            if mask & IN_Q_OVERFLOW:
+                self.detach()
+                self.attach()
+                names.extend(self.scan())
+            elif wd == self.parent_wd and name == self.basename:
+                if mask & (IN_DELETE | IN_MOVED_FROM):
+                    self.detach()
+                if mask & (IN_CREATE | IN_MOVED_TO):
+                    self.attach()
+                    names.extend(self.scan())
+            elif wd == self.child_wd:
+                if mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_IGNORED):
+                    self.detach()
+                    self.attach()
+                    names.extend(self.scan())
+                elif mask & (IN_CLOSE_WRITE | IN_MOVED_TO) and name.endswith(".json"):
+                    names.append(name)
+        return names
+
+    def close(self):
+        os.close(self.fd)
+
+
+def deliver(directory, name, notify):
+    """Return True for handled or invalid/stale records, False for retryable failures."""
+    path = os.path.join(directory, name)
+    try:
+        if time.time() - os.stat(path).st_mtime > 600:
+            return True
+        with open(path, encoding="utf-8") as f:
+            alert = json.load(f)
+        text = alert["text"]
+        if not isinstance(text, str) or not text or len(text) > 2000:
+            return True
+    except FileNotFoundError:
+        return True
+    except (ValueError, KeyError, TypeError):
+        logging.warning("Invalid KPAS record")
+        return True
+    except OSError:
+        return False
+    try:
+        notify(html.escape(text))
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def notify(text):
@@ -39,8 +141,36 @@ def notify(text):
                     "--", "재난문자", text], check=True, timeout=10)
 
 
+def run(directory=DIRECTORY):
+    watcher = Watcher(directory)
+    seen, pending = set(), {}
+
+    def enqueue(names):
+        for name in names:
+            if name not in seen and name not in pending:
+                pending[name] = (0, time.monotonic())
+
+    try:
+        enqueue(watcher.scan())
+        while True:
+            now = time.monotonic()
+            for name, (attempt, due) in list(pending.items()):
+                if due > now:
+                    continue
+                if deliver(directory, name, notify):
+                    seen.add(name)
+                    del pending[name]
+                elif attempt >= len(RETRY_DELAYS):
+                    logging.error("KPAS notification failed after bounded retries")
+                    seen.add(name)
+                    del pending[name]
+                else:
+                    pending[name] = (attempt + 1, time.monotonic() + RETRY_DELAYS[attempt])
+            timeout = max(0, min(due for _, due in pending.values()) - time.monotonic()) if pending else None
+            enqueue(watcher.events(timeout))
+    finally:
+        watcher.close()
+
+
 if __name__ == "__main__":
-    seen = set()
-    while True:
-        poll(DIRECTORY, seen, time.time(), notify)
-        time.sleep(3)
+    run()

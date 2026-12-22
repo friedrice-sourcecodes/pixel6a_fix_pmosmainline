@@ -62,19 +62,31 @@ class ReceiverTests(unittest.TestCase):
 
 
 class NotificationTests(unittest.TestCase):
-    def test_poll_once_and_escape(self):
+    def test_watch_and_deliver(self):
         import json
         import runpy
         import tempfile
         root = pathlib.Path(__file__).resolve().parents[3]
-        poll = runpy.run_path(str(root / "device/testing/bluejay-modem/bluejay-kpas-notify"))["poll"]
+        module = runpy.run_path(str(root / "device/testing/bluejay-modem/bluejay-kpas-notify"))
         with tempfile.TemporaryDirectory() as d:
-            pathlib.Path(d, "test.json").write_text(json.dumps({"text": "대피 <안내>"}))
-            seen, sent = set(), []
-            import time
-            poll(d, seen, time.time(), sent.append)
-            poll(d, seen, time.time(), sent.append)
-            self.assertEqual(sent, ["대피 &lt;안내&gt;"])
+            directory = pathlib.Path(d, "alerts")
+            watcher = module["Watcher"](str(directory))
+            try:
+                self.assertEqual(watcher.scan(), [])
+                directory.mkdir()
+                self.assertEqual(watcher.events(2), [])
+                tmp = directory / "tmp"
+                tmp.write_text(json.dumps({"text": "대피 <안내>"}))
+                tmp.rename(directory / "test.json")
+                self.assertIn("test.json", watcher.events(2))
+                sent = []
+                self.assertTrue(module["deliver"](str(directory), "test.json", sent.append))
+                self.assertEqual(sent, ["대피 &lt;안내&gt;"])
+                def fail(_):
+                    raise FileNotFoundError("notify-send")
+                self.assertFalse(module["deliver"](str(directory), "test.json", fail))
+            finally:
+                watcher.close()
 
 
 if __name__ == "__main__":
