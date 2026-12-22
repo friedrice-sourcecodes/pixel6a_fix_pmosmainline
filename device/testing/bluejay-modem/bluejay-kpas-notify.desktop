@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Bluejay 재난문자 알림
+Exec=/usr/bin/bluejay-kpas-notify
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Show newly received Bluejay KPAS alerts in the desktop session."""
+import html
+import json
+import os
+import subprocess
+import time
+
+DIRECTORY = "/run/bluejay-kpas"
+
+
+def poll(directory, seen, now, notify):
+    try:
+        names = sorted(os.listdir(directory))
+    except FileNotFoundError:
+        return
+    for name in names:
+        if not name.endswith(".json") or name in seen:
+            continue
+        path = os.path.join(directory, name)
+        try:
+            if now - os.stat(path).st_mtime > 600:
+                seen.add(name)
+                continue
+            with open(path, encoding="utf-8") as f:
+                alert = json.load(f)
+            text = alert["text"]
+            if not isinstance(text, str) or not text or len(text) > 2000:
+                seen.add(name)
+                continue
+            notify(html.escape(text))
+            seen.add(name)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            continue
+
+
+def notify(text):
+    subprocess.run(["notify-send", "--app-name=Bluejay", "--urgency=critical",
+                    "--", "재난문자", text], check=True, timeout=10)
+
+
+if __name__ == "__main__":
+    seen = set()
+    while True:
+        poll(DIRECTORY, seen, time.time(), notify)
+        time.sleep(3)

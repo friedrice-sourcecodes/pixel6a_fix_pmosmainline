@@ -1,0 +1,31 @@
+--- a/src/oriole-modem
++++ b/src/oriole-modem
+@@ -30,6 +30,7 @@
+ import xml.etree.ElementTree as ET
+ 
+ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
++import bluejay_kpas  # noqa: E402
+ import ims  # noqa: E402
+ import sit  # noqa: E402
+ import sms  # noqa: E402
+@@ -808,6 +809,11 @@
+                              "Gsm": empty, "Umts": empty, "Lte": empty, "Nr5g": empty}})
+ 
+     # ---- Indications of the modem ----
++    def kpas_receiver(self):
++        if not hasattr(self, "_kpas_receiver"):
++            self._kpas_receiver = bluejay_kpas.Receiver()
++        return self._kpas_receiver
++
+     def indication(self, mid, b):
+         if mid in (0x10C, 0x10D, ims.SMS_NEW, ims.SMS_REPORT) and len(b) >= 10:
+             path = sit.save("sms", b)
+@@ -851,6 +857,8 @@
+             r = ims.status(b[8:])
+             if r and r["state"]:
+                 self.call_indication(r["nr"], r["state"], r["remote"], r["reason"])
++        elif self.kpas_receiver().accept(b):
++            log("Received validated KPAS page")
+         if os.environ.get("MODEM_TRACE"):
+             log("%s Indication 0x%04x, %d bytes" % (time.strftime("%H:%M:%S"), mid, len(b)))
+ 
