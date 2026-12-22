@@ -3,7 +3,7 @@
 maintainer="Ingo Reitz <9l@9lo.re>"
 pkgname=linux-postmarketos-gs101
 pkgver=7.3.9
-pkgrel=348
+pkgrel=356
 pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
 arch="aarch64"
 _carch="arm64"
@@ -39,6 +39,7 @@ _bcmdhd_ver="1.1"
 _cpif_ver="1.1"
 source="
 	linux-gs101-$_tag.tar.gz::https://github.com/Rocho-EL-Locho/linux-gs101/archive/refs/tags/v$_tag.tar.gz
+	bcmdhd-prepare-suspend.diff
 	bcmdhd-gs101-$_bcmdhd_ver.tar.gz::https://github.com/Rocho-EL-Locho/bcmdhd-gs101/archive/refs/tags/v$_bcmdhd_ver.tar.gz
 	cpif-gs101-$_cpif_ver.tar.gz::https://github.com/Rocho-EL-Locho/cpif-gs101/archive/refs/tags/v$_cpif_ver.tar.gz
 	cs40l26-android15-r0.2.tar.gz::https://android.googlesource.com/kernel/google-modules/amplifiers/+archive/refs/tags/android-15.0.0_r0.2/cs40l26.tar.gz
@@ -63,6 +64,13 @@ source="
 	0022-arm64-dts-bluejay-add-imx386-candidate.patch
 	0023-media-imx363-experimental-bluejay-26mhz.patch
 	0024-arm64-dts-bluejay-add-imx363-candidate.patch
+	0025-drm-bluejay-cold-display-init.patch
+	0026-drm-match-dsc-panel-delay.patch
+	0027-drm-bluejay-panel-reset-polarity.patch
+	0028-drm-bluejay-retry-sleep-out.patch
+	0029-drm-bluejay-te-trigger-fallback.patch
+	0030-media-gs101-csis-expose-bound-sensors.patch
+	0031-media-imx363-bluejay-retry-identification.patch
 "
 builddir="$srcdir/linux-gs101-$_tag"
 _bcmdhd_dir="$srcdir/bcmdhd-gs101-$_bcmdhd_ver"
@@ -72,6 +80,7 @@ _outdir=".output"
 
 prepare() {
 	default_prepare
+	patch -d "$_bcmdhd_dir" -p1 < "$srcdir/bcmdhd-prepare-suspend.diff"
 	mkdir -p "$_haptics_dir"
 	local file
 	for file in cl_dsp.c cl_dsp.h cl_dsp-debugfs.c cs40l26.c cs40l26.h \
@@ -137,6 +146,7 @@ package() {
 }
 
 sha512sums="
+b9a39ea564237762490ad56bb3853612a336612685cda9a7c862ee9c5761a28140d9c8131e587d257c3541a008f55846413ea93128564b21f72675678b5ba63c  bcmdhd-prepare-suspend.diff
 86b78491cf73105439e9d4dc8f3ee645208dc3409e6e7dec13b57000696ff3bac430e9a8b27612e6ae50cabf27deea64071617e6803fce9cc385e3e61e184ca9  0011-media-imx355-bluejay-power-sequence.patch
 1f96a4ff56153268719fccc4afe05b72e432d2caeb252a868199cdf155ef6a7bdba0e95aeb61bd93a7c90e04ac0555e5e4e7344f5de93862c38691394cb30615  0010-regulator-slg51000-board-init.patch
 58f45796aadaa84727cef2b2b5d17dc943db34321c0800aa7a5f8ccac7e1d4665bdbe83dc5ef6819eb32e1263ae42393c12309d4dc4985a6567aa7e5705d82ee  0009-arm64-dts-bluejay-front-camera.patch
@@ -162,4 +172,11 @@ d5758a5421c362002ba7677a73c96e70a8ee46f645de5b228836e5898ac3e8db3562f2f6e35c5cfd
 7fabff5025fd176f83442336bfbc69300464701b5d95f058a2fe20621a7c3626ef1255d7f747fc6541c2f1b1cd6e254950a0a85bb6ae494748c167e819ac88d2  0022-arm64-dts-bluejay-add-imx386-candidate.patch
 c87eeb01eb3a1b6ad9ad3de423e5cb182838c25c2f0a6679572077ac61d66b5b97e4f9a81ea397bb5a973cb39ebcda58f7ce592d71b7983cbd73378529facf48  0023-media-imx363-experimental-bluejay-26mhz.patch
 77789ddfa222cfc8e1cac28cd93a0ca0c27d3992331baeefa18c5c43ccd8347fda225ea5c1f80eb4fb20cef81ea9c1a49af72d1a277d1e460f42f8691899655e  0024-arm64-dts-bluejay-add-imx363-candidate.patch
+b785dfc7fc040b0de6119926cdb850ca56a9128d4543f59d5e50eeea21a0d8727a38c35cab38e06d9f8e9f9c0b1aa1eaa447553403b8ae6afa5dd097de26ce3c  0025-drm-bluejay-cold-display-init.patch
+764d8b6edb11d2086bf764ca4de4775890c6d156ac36a12fa8d7b94c8aac70d496874246b6dfba10bb5c73c06f0dec125a13de727a463c3736b0d1427d66663e  0026-drm-match-dsc-panel-delay.patch
+d5453d76a97ce406ae13d4f6c4402bba7e6420f8d3846486338a6a8317ee302cacae34796582d334d65d40768557c60baedd712c98c508ac7fab425e93375e60  0027-drm-bluejay-panel-reset-polarity.patch
+6c0ae858bdd6a9e9a759d8b81a3cb7190d5a513f190954c994d766a33d279a18ece5d6d91c7372cb5c88610410e55e38546db1394d07126877408b414f146cf1  0028-drm-bluejay-retry-sleep-out.patch
+66f54d31ad0b91e15ac5cbce05786015fe0c04b9b0fe5766773aaf7d0dbfe9cd56529b32dd757eda087fac79c5f7490bb08ba3d8cbb8461d385f43848107f6da  0029-drm-bluejay-te-trigger-fallback.patch
+47660c526c4ff97f7e51725cb2f03b8c6a0d091358161969746b8a73069e620f8ce197b9c02aff14113d588ca43fd4613069b5123251762064243846fd81b351  0030-media-gs101-csis-expose-bound-sensors.patch
+516c8dde705d1c2a1e7e5a27e7e1b6917c5532a0af8a6d1bb2ff50234526428c4f13a46dbaeabe11969c7bc68f7fbe2573860e93cde82a31e3651debac86797c  0031-media-imx363-bluejay-retry-identification.patch
 "

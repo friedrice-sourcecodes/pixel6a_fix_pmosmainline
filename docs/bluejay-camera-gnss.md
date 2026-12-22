@@ -96,3 +96,11 @@ versions and the rear power sequence have not been built or installed.
 
 The experimental GNSS property helper must be included when rebuilding
 the private runtime with assemble-private-gnss.py.
+
+### 부팅 시 전체 카메라가 사라지는 경우
+
+2026-12-22 r335에서 부팅 초 IMX363 칩 ID 읽기가 `-ENXIO`로 실패했습니다. IMX355와 IMX386은 바인딩됐지만 CSIS 비동기 notifier가 모든 센서의 바인딩을 기다려 서브디바이스 노드를 만들지 못했습니다. 이 부팅에는 suspend 이벤트가 없었습니다. IMX363만 재바인딩하자 세 카메라가 libcamera에 다시 열거됐습니다.
+
+`0030-media-gs101-csis-expose-bound-sensors.patch`는 각 센서가 바인딩될 때 이미 준비된 서브디바이스 노드를 등록합니다. r335 모듈 증분 컴파일은 성공했습니다. 실패한 센서의 최초 I²C 오류 원인과 일부 센서만 연결된 상태의 실제 프레임 캡처는 추가 검증이 필요합니다.
+
+재부팅 후에도 IMX363만 동일한 `-ENXIO`로 실패했습니다. 재바인딩은 성공했습니다. `0031-media-imx363-bluejay-retry-identification.patch`는 Bluejay에서 해당 I²C 오류가 발생하면 20ms 전원 차단 후 ID를 한 번 재시도합니다. r335 모듈을 증분 빌드하고 기존 모듈을 백업한 뒤 설치했습니다. 냉간 부팅에서 재시도 성공 여부는 아직 검증하지 않았습니다.

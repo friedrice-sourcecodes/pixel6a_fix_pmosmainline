@@ -1,0 +1,42 @@
+#!/bin/sh
+# Select the requested GS101 sleep mode after elogind has chosen its default.
+# Remember only mobile connections that were active before suspend.
+set -eu
+case "${2:-}" in
+    suspend|hybrid-sleep|suspend-then-hibernate) ;;
+    *) exit 0 ;;
+esac
+record=/run/bluejay-sleep-mobile
+case "${1:-}" in
+    pre)
+        umask 077
+        if [ -r /run/bluejay-mobile-active ]; then
+            cp /run/bluejay-mobile-active "$record"
+        else
+            nmcli -t -f UUID,TYPE connection show --active 2>/dev/null |
+                awk -F: '$2 == "gsm" {print $1}' > "$record" || :
+        fi
+        /usr/bin/bluejay-deep-mode --boot
+        ;;
+    post)
+        [ -s "$record" ] || { rm -f "$record"; exit 0; }
+        # NetworkManager may still be resuming. Reconnect only previously active
+        # profiles, and only while the mobile radio remains enabled.
+        (
+            sleep 3
+            [ "$(nmcli radio wwan 2>/dev/null)" = enabled ] || exit 0
+            while IFS= read -r uuid; do
+                case "$uuid" in
+                    ????????-????-????-????-????????????) ;;
+                    *) continue ;;
+                esac
+                [ "$(cat /run/bluejay-mobile-active 2>/dev/null)" = "$uuid" ] || continue
+                if ! nmcli -t -f UUID connection show --active 2>/dev/null | grep -qx "$uuid"; then
+                    nmcli --wait 45 connection up uuid "$uuid" >/dev/null 2>&1 ||
+                        logger -t bluejay-sleep-policy 'Mobile connection could not be restored' || :
+                fi
+            done < "$record"
+            rm -f "$record"
+        ) </dev/null >/dev/null 2>&1 &
+        ;;
+esac

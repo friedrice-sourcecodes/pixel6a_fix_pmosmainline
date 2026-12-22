@@ -1,0 +1,11 @@
+--- a/drivers/gpu/drm/gs101/gs101_decon_seq.c
++++ b/drivers/gpu/drm/gs101/gs101_decon_seq.c
+@@ -52,7 +52,7 @@
+ 	{  4, 0x30800960 },	/* comp_cfg 0x30, 8 bpp, height 2400 */
+ 	{  8, 0x021C0030 },	/* width 540, slice height 48 */
+ 	{ 12, 0x021C021C },	/* Slice-Breite 540, Chunk 540 */
+-	{ 16, 0x020001B4 },	/* Bootloader: initial_dec_delay 436; CAL und Panel 0x0200020E */
++	{ 16, 0x0200020E },	/* initial_xmit_delay 512, initial_dec_delay 526 (Panel-PPS) */
+ 	{ 20, 0x002004A6 },	/* Skalierung 0x20, Inkrement 1190 */
+ 	{ 24, 0x0007000C },	/* Dekrement 7, first_line_bpg 12 */
+ 	{ 28, 0x020B021F },	/* nfl_bpg 523, slice_bpg 543 */

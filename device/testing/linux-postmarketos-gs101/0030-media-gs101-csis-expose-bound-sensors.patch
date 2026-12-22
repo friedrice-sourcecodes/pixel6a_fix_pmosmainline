@@ -1,0 +1,16 @@
+--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+@@ -342,6 +342,13 @@
+ 	if (ret)
+ 		return ret;
+ 	gs101_csis_attach_sensor(c, sd, in->link, in->lanes, in->cphy);
++	/*
++	 * A missing sensor must not hide the sensors already bound. The
++	 * notifier's complete callback only runs once every sensor binds.
++	 */
++	ret = v4l2_device_register_subdev_nodes(&c->v4l2_dev);
++	if (ret)
++		dev_warn(c->dev, "Failed to register subdev nodes: %d\n", ret);
+ 	dev_info(c->dev, "Sensor %s gebunden (Link %u, %u %s)\n", sd->name,
+ 		 in->link, in->lanes, in->cphy ? "Trios C-PHY" : "Lanes");
+ 	return 0;

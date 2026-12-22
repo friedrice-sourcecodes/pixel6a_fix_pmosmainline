@@ -1,0 +1,41 @@
+#!/bin/sh
+# Configure bcmdhd around elogind suspend. NetworkManager may still be
+# reconnecting on resume, so retry restoring active mode after the hook returns.
+set -u
+mode=/usr/bin/bluejay-wifi-sleep-mode
+marker=/run/bluejay-wifi-sleep-mode
+case "${2:-}" in
+    suspend|hybrid-sleep|suspend-then-hibernate) ;;
+    *) exit 0 ;;
+esac
+case "${1:-}" in
+    pre)
+        [ -r /sys/class/net/wlan0/operstate ] || exit 0
+        [ "$(cat /sys/class/net/wlan0/operstate)" = up ] || exit 0
+        if "$mode" 1; then
+            cat /proc/sys/kernel/random/uuid > "$marker"
+            # Let the firmware drain pending traffic and release short wake locks.
+            sleep 2
+        else
+            logger -t bluejay-wifi-sleep 'Could not enable bcmdhd sleep mode' || :
+        fi
+        ;;
+    post)
+        [ -r "$marker" ] || exit 0
+        generation=$(cat "$marker")
+        (
+            i=0
+            while [ "$i" -lt 15 ]; do
+                [ "$(cat "$marker" 2>/dev/null)" = "$generation" ] || exit 0
+                if "$mode" 0 >/dev/null 2>&1; then
+                    rm -f "$marker"
+                    exit 0
+                fi
+                i=$((i + 1))
+                sleep 4
+            done
+            logger -t bluejay-wifi-sleep 'Could not restore bcmdhd active mode' || :
+        ) </dev/null >/dev/null 2>&1 &
+        ;;
+esac
+exit 0

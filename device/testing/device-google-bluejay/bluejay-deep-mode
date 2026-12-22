@@ -1,0 +1,54 @@
+#!/bin/sh
+# Configure GS101 deep suspend. Use the opt-out marker to select s2idle.
+set -eu
+mode=${1:---status}
+flag=/etc/bluejay/s2idle-suspend
+deep=/sys/module/exynos_pmu/parameters/gs101_deep
+sleep=/sys/power/mem_sleep
+
+set_idle() {
+    echo s2idle > "$sleep"
+    [ ! -e "$deep" ] || echo 0 > "$deep"
+}
+set_deep() {
+    [ -w "$deep" ] && [ -w "$sleep" ] || return 1
+    grep -qw deep "$sleep" || return 1
+    echo 1 > "$deep" || return 1
+    if ! echo deep > "$sleep"; then
+        set_idle
+        return 1
+    fi
+}
+case "$mode" in
+    --status)
+        for f in "$sleep" "$deep"; do
+            if [ -r "$f" ]; then printf '%s: ' "$f"; cat "$f"; fi
+        done
+        if [ -e "$flag" ]; then echo 'Boot policy: s2idle'; else echo 'Boot policy: deep'; fi
+        ;;
+    --boot)
+        if [ -e "$flag" ]; then
+            set_idle
+        else
+            if ! set_deep; then
+                echo 'Bluejay: deep unavailable, using s2idle' >&2
+                set_idle
+            fi
+        fi
+        ;;
+    --enable)
+        mkdir -p /etc/bluejay
+        set_deep || { echo 'Cannot select deep' >&2; exit 1; }
+        rm -f "$flag"
+        rm -f /etc/bluejay/deep-suspend
+        echo 'Deep enabled. Verify modem, power key and alarm wake on this device.'
+        ;;
+    --disable)
+        set_idle
+        mkdir -p /etc/bluejay
+        touch "$flag"
+        rm -f /etc/bluejay/deep-suspend
+        echo 's2idle enabled.'
+        ;;
+    *) echo 'Usage: bluejay-deep-mode [--status|--enable|--disable|--boot]' >&2; exit 2 ;;
+esac

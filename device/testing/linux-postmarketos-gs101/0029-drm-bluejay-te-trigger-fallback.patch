@@ -1,0 +1,43 @@
+--- a/drivers/gpu/drm/gs101/gs101_decon.c
++++ b/drivers/gpu/drm/gs101/gs101_decon.c
+@@ -487,6 +487,31 @@
+ 	struct gs101_decon *decon = container_of(to_delayed_work(work),
+ 						 struct gs101_decon, watchdog);
+ 
++	/*
++	 * Bluejay normally starts on panel TE. If no frame starts, fall back
++	 * to the software trigger for the remainder of this boot.
++	 */
++	if (of_machine_is_compatible("google,gs101-bluejay") &&
++	    !READ_ONCE(decon->sw_trigger)) {
++		unsigned long flags;
++		bool fallback = false;
++
++		spin_lock_irqsave(&decon->reg_lock, flags);
++		if (decon->armed && !READ_ONCE(decon->frame_active) &&
++		    !decon->started) {
++			decon->sw_trigger = true;
++			gs101_decon_trigger_locked(decon, true);
++			fallback = true;
++		}
++		spin_unlock_irqrestore(&decon->reg_lock, flags);
++		if (fallback) {
++			dev_warn(decon->dev, "Bluejay: no TE frame, using software trigger\n");
++			mod_delayed_work(system_percpu_wq, &decon->watchdog,
++					 msecs_to_jiffies(GS101_FRAME_TIMEOUT_MS));
++			return;
++		}
++	}
++
+ 	if (gs101_watchdog_action(READ_ONCE(decon->frame_active),
+ 				  decon->wd_retries) == GS101_WD_RETRY) {
+ 		decon->wd_retries++;
+@@ -1292,7 +1317,7 @@
+ 	if (!decon)
+ 		return -ENOMEM;
+ 	decon->dev = dev;
+-	decon->sw_trigger = of_machine_is_compatible("google,gs101-bluejay");
++	decon->sw_trigger = false;
+ 	spin_lock_init(&decon->reg_lock);
+ 	spin_lock_init(&decon->stat_lock);
+ 	INIT_DELAYED_WORK(&decon->watchdog, gs101_decon_watchdog);

@@ -1,0 +1,44 @@
+--- a/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
++++ b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
+@@ -162,14 +162,16 @@
+ 	return clamp(ctx->bl->props.brightness, S6E3FC3_BL_MIN, S6E3FC3_BL_MAX);
+ }
+ 
+-/* wie exynos_panel_reset(): high 5 ms, low 5 ms, high 10 ms (reset-gpios aktiv low) */
++/* Bluejay uses an active-high GPIO descriptor and ends reset at level 1. */
+ static void s6e3fc3_reset(struct s6e3fc3 *ctx)
+ {
+-	gpiod_set_value_cansleep(ctx->reset, 0);
++	int inactive = ctx->bluejay ? 1 : 0;
++
++	gpiod_set_value_cansleep(ctx->reset, inactive);
+ 	usleep_range(5000, 6000);
+-	gpiod_set_value_cansleep(ctx->reset, 1);
++	gpiod_set_value_cansleep(ctx->reset, !inactive);
+ 	usleep_range(5000, 6000);
+-	gpiod_set_value_cansleep(ctx->reset, 0);
++	gpiod_set_value_cansleep(ctx->reset, inactive);
+ 	usleep_range(10000, 11000);
+ }
+ 
+@@ -694,7 +696,7 @@
+ 	guard(mutex)(&ctx->lock);
+ 	if (!ctx->powered)
+ 		return 0;
+-	gpiod_set_value_cansleep(ctx->reset, 1);
++	gpiod_set_value_cansleep(ctx->reset, ctx->bluejay ? 0 : 1);
+ 	regulator_disable(ctx->vci);
+ 	if (ctx->vddi)
+ 		regulator_disable(ctx->vddi);
+@@ -951,8 +953,9 @@
+ 			return dev_err_probe(dev, PTR_ERR(ctx->vddi), "vddi fehlt\n");
+ 	}
+ 
+-	/* logical 0 = not in reset = pin high, as set by the bootloader */
+-	ctx->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
++	/* Preserve the panel enable level on Bluejay. */
++	ctx->reset = devm_gpiod_get(dev, "reset",
++				   ctx->bluejay ? GPIOD_OUT_HIGH : GPIOD_OUT_LOW);
+ 	if (IS_ERR(ctx->reset))
+ 		return dev_err_probe(dev, PTR_ERR(ctx->reset), "reset-gpios fehlt\n");
+ 

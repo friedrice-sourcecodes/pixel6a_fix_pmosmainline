@@ -1,0 +1,15 @@
+--- a/wl_android.c
++++ b/wl_android.c
+@@ -1357,10 +1357,8 @@
+ 	if (suspend_flag != 0) {
+ 		suspend_flag = 1;
+ #if defined(DHD_USE_PM_SLEEP)
+-		/* The suspend setting is handled in linux pm_nofi callback. */
+-		DHD_INFO(("wl_android_set_suspendmode: Suspend Mode %d doesn't set\n",
+-				suspend_flag));
+-		return ret;
++		/* Allow userspace to prepare the firmware before the PM callback. */
++		DHD_INFO(("wl_android_set_suspendmode: prepare suspend\n"));
+ #endif /* DHD_USE_PM_SLEEP */
+ 	}
+ 

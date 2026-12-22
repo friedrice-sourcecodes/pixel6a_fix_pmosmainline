@@ -1,0 +1,97 @@
+# The group tag is just to easily find this APKBUILD by some scripts for automation
+# group=kde-plasma
+maintainer="team/kde <bribbers@disroot.org>"
+pkgname=powerdevil
+pkgver=6.8.4
+pkgrel=2
+install="$pkgname.post-install $pkgname.post-upgrade"
+pkgdesc="Manages the power consumption settings of a Plasma Shell"
+# armhf blocked by qt6-qtdeclarative -> ki18n
+arch="all !armhf"
+url="https://kde.org/plasma-desktop/"
+license="GPL-2.0-or-later AND LGPL-2.0-or-later AND (LGPL-2.1-only OR LGPL-3.0-only)"
+depends="upower libcap-setcap"
+depends_dev="
+	bluez-qt-dev
+	ddcutil-dev
+	eudev-dev
+	kauth-dev
+	kcmutils-dev
+	kconfig-dev
+	kcrash-dev
+	kdbusaddons-dev
+	kglobalaccel-dev
+	ki18n-dev
+	kidletime-dev
+	kio-dev
+	kirigami-dev
+	kitemmodels-dev
+	knotifications-dev
+	knotifyconfig-dev
+	kwayland-dev
+	libkscreen-dev
+	networkmanager-qt-dev
+	plasma-activities-dev
+	plasma-workspace-dev
+	qt6-qtbase-dev
+	solid-dev
+	"
+makedepends="$depends_dev
+	extra-cmake-modules
+	kdoctools-dev
+	libcap-utils
+	samurai
+	"
+checkdepends="bash"
+
+case "$pkgver" in
+	*.*.9*) _rel=unstable;;
+	*) _rel=stable;;
+esac
+
+subpackages="
+	$pkgname-systemd
+	$pkgname-dev
+	$pkgname-libs
+	$pkgname-doc
+	$pkgname-lang
+	"
+_repo_url="https://invent.kde.org/plasma/powerdevil.git"
+source="
+	https://download.kde.org/$_rel/plasma/$pkgver/powerdevil-$pkgver.tar.xz
+	bluejay-wake-timer.patch
+	bluejay-wake-alarm.c
+"
+
+build() {
+	# crossdirect does not search the target GCC internal headers by default.
+	if [ "${PMB_CROSS:-}" = crossdirect ] && [ "$CARCH" = aarch64 ]; then
+		for include in /usr/lib/gcc/aarch64-alpine-linux-musl/*/include; do
+			[ -f "$include/omp.h" ] || continue
+			export CFLAGS="${CFLAGS:-} -isystem $include"
+			export CXXFLAGS="${CXXFLAGS:-} -isystem $include"
+			break
+		done
+	fi
+	cmake -B build -G Ninja \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DCMAKE_INSTALL_LIBDIR=lib
+	cmake --build build
+	${CC:-cc} -O2 -Wall -Wextra -Werror "$srcdir/bluejay-wake-alarm.c" -o build/bluejay-wake-alarm
+}
+
+check() {
+	ctest --test-dir build -E "migrateconfig_test(1_default_configs_can_suspend_to_ram|2_activities|2a_activities_no_double_migration|3_profiles|4_profiles_more)|batteryitemtest"
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install build
+	install -Dm750 build/bluejay-wake-alarm "$pkgdir/usr/libexec/bluejay-wake-alarm"
+}
+
+sha512sums="
+16f7a6bc23abea6e01a9ab5f5e70f19e268d7d37903be381371a002c45afe8b1231dbfc5958ada8c5a86a782540e204ec5c7d8569b226833a5a08e0d3661209b  powerdevil-6.8.4.tar.xz
+74b4f6e07526cbded4569b4e68c20bee1a403356abdcf088587b195f1efc7b75d664fc911e4ec7f82f14ff712d7852c950b6bd3a61d872b92469ae73da1916f9  bluejay-wake-timer.patch
+07bf69b2509ea51d0baa69e48f5448a602a39d4d445f8d3ddfa513add5b0fb962745d078adac5184c5b4d822e89a344c4189755794014f064dbb8596585f7cf7  bluejay-wake-alarm.c
+"

@@ -1,0 +1,55 @@
+#!/usr/bin/python3
+"""Show suspend and push transport status without printing network addresses."""
+import glob
+import os
+from pathlib import Path
+
+
+def read(path):
+    try:
+        return Path(path).read_text().strip()
+    except (OSError, UnicodeError):
+        return None
+
+
+for path in (
+    "/sys/power/mem_sleep",
+    "/sys/module/exynos_pmu/parameters/gs101_deep",
+    "/sys/power/suspend_stats/success",
+    "/sys/power/suspend_stats/fail",
+):
+    print(f"{path}: {read(path) or 'unavailable'}")
+
+irq = read("/sys/power/pm_wakeup_irq")
+if irq and irq.isdecimal():
+    action = read(f"/sys/kernel/irq/{irq}/actions")
+    print(f"Last wake IRQ: {irq} ({action or 'unknown'})")
+
+found = False
+for proc in glob.glob("/proc/[0-9]*"):
+    if read(f"{proc}/comm") != "kunifiedpush-di":
+        continue
+    found = True
+    try:
+        sockets = set()
+        for fd in os.scandir(f"{proc}/fd"):
+            try:
+                link = os.readlink(fd.path)
+            except OSError:
+                continue
+            if link.startswith("socket:["):
+                sockets.add(link[8:-1])
+        established = 0
+        for table in ("tcp", "tcp6"):
+            data = read(f"{proc}/net/{table}")
+            if data is None:
+                raise PermissionError("TCP table unavailable")
+            for line in data.splitlines()[1:]:
+                fields = line.split()
+                if len(fields) > 9 and fields[3] == "01" and fields[9] in sockets:
+                    established += 1
+        print(f"KUnifiedPush established TCP connections: {established}")
+    except OSError:
+        print("KUnifiedPush connections: permission denied or unavailable")
+if not found:
+    print("KUnifiedPush distributor: not running")

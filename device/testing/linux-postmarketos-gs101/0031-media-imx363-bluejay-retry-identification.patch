@@ -1,0 +1,22 @@
+--- a/drivers/media/i2c/imx363.c
++++ b/drivers/media/i2c/imx363.c
+@@ -1431,6 +1431,19 @@
+ 
+ 	/* Check module identity */
+ 	ret = imx363_identify_module(imx363);
++	if (imx363->bluejay && (ret == -ENXIO || ret == -EREMOTEIO)) {
++		/*
++		 * The rear sensor can miss its first I2C transaction during
++		 * cold boot. Retry once with a complete power cycle.
++		 */
++		dev_warn(&client->dev, "Retrying sensor identification\n");
++		imx363_power_off(&client->dev);
++		msleep(20);
++		ret = imx363_power_on(&client->dev);
++		if (ret)
++			goto error_endpoint_free;
++		ret = imx363_identify_module(imx363);
++	}
+ 	if (ret)
+ 		goto error_identify;
+ 

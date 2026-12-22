@@ -1,0 +1,177 @@
+--- a/drivers/gpu/drm/gs101/gs101_decon.c
++++ b/drivers/gpu/drm/gs101/gs101_decon.c
+@@ -117,6 +117,7 @@
+ 	unsigned int rpm_suspends;	/* Hibernation Schritt 4: Gates per Runtime-PM aus */
+ 	unsigned int rpm_resumes;	/* ... and on again */
+ 	bool sleep_forced;		/* Systemschlaf: Gates per force_suspend aus (Durchsicht) */
++	bool sw_trigger;
+ 	bool irqs_off;			/* with released domain: no register access in the IRQ */
+ 	/*
+ 	 * TRIG_CON, INT_PEND and the flip event: commit, IRQ and watchdog
+@@ -396,7 +397,16 @@
+ 
+ 	lockdep_assert_held(&decon->reg_lock);
+ 	v = readl(decon->main + DECON_TRIG_CON);
+-	writel(gs101_trig_con(v, unmask), decon->main + DECON_TRIG_CON);
++	if (decon->sw_trigger) {
++		/* Google CAL uses SW_TRIG_EN | SW_TRIG_DET_EN for SW mode. */
++		v &= ~(TRIG_CON_HW_TRIG_EN | TRIG_CON_SW_TRIG_EN |
++		       TRIG_CON_SW_TRIG_DET_EN);
++		if (unmask)
++			v |= TRIG_CON_SW_TRIG_EN | TRIG_CON_SW_TRIG_DET_EN;
++	} else {
++		v = gs101_trig_con(v, unmask);
++	}
++	writel(v, decon->main + DECON_TRIG_CON);
+ }
+ 
+ static void gs101_decon_set_trigger(struct gs101_decon *decon, bool unmask)
+@@ -848,6 +858,13 @@
+ 		return;
+ 	}
+ 	gs101_decon_set_trigger(decon, false);
++	/*
++	 * A cold DSIM cannot carry the bootloader's DECON frames. Stop and
++	 * reset the adopted controller before configuring the first frame.
++	 */
++	if (gs101_dsim_cold_boot && decon->state == GS101_DECON_ADOPTED) {
++		WRITE_ONCE(decon->state, GS101_DECON_OFF_NORESET);
++	}
+ 	gs101_decon_einrichten(decon, gs101_decon_enable_act(decon->state));
+ }
+ 
+@@ -1275,6 +1292,7 @@
+ 	if (!decon)
+ 		return -ENOMEM;
+ 	decon->dev = dev;
++	decon->sw_trigger = of_machine_is_compatible("google,gs101-bluejay");
+ 	spin_lock_init(&decon->reg_lock);
+ 	spin_lock_init(&decon->stat_lock);
+ 	INIT_DELAYED_WORK(&decon->watchdog, gs101_decon_watchdog);
+@@ -1354,12 +1372,17 @@
+ 	boot.win_end = readl(decon->win + DECON_WIN_OFFSET(GS101_BOOT_WIN) +
+ 			     WIN_END_POSITION);
+ 	ret = gs101_decon_check_boot(&boot, &why);
+-	if (ret)
++	if (ret && !of_machine_is_compatible("google,gs101-bluejay"))
+ 		return dev_err_probe(dev, ret,
+ 			"Bootzustand passt nicht: %s (GLOBAL_CON 0x%08x DATA_PATH 0x%08x WINCON 0x%08x WIN_END 0x%08x) - simpledrm bleibt\n",
+ 			why, boot.global_con, boot.data_path, boot.wincon,
+ 			boot.win_end);
+-	decon->state = GS101_DECON_ADOPTED;
++	if (ret) {
++		decon->state = GS101_DECON_OFF;
++		dev_info(dev, "DECON boot state unavailable, using full initialization\n");
++	} else {
++		decon->state = GS101_DECON_ADOPTED;
++	}
+ 
+ 	/* INT_EN master switch is off (bootloader) - IRQs come only after atomic_enable */
+ 	BUILD_BUG_ON(ARRAY_SIZE(irq_names) != ARRAY_SIZE(decon->irqs));
+--- a/drivers/gpu/drm/gs101/gs101_dpp.c
++++ b/drivers/gpu/drm/gs101/gs101_dpp.c
+@@ -229,6 +229,10 @@
+ 	 * the frame address is set too: otherwise the DECON would start with
+ 	 * BASEADDR 0 (review 5c).
+ 	 */
++	/* A cold DSIM also invalidates the bootloader's DPP configuration. */
++	if (gs101_dsim_cold_boot && dpp->state == GS101_DPP_ADOPTED)
++		WRITE_ONCE(dpp->state, GS101_DPP_OFF);
++
+ 	if (dpp->state == GS101_DPP_OFF) {
+ 		/* Phase 5d.2: reference and clocks before the first register access */
+ 		if (gs101_pd_on(&dpp->pd))
+--- a/drivers/gpu/drm/gs101/gs101_drm.h
++++ b/drivers/gpu/drm/gs101/gs101_drm.h
+@@ -45,6 +45,8 @@
+ void gs101_dsim_flush_end(struct gs101_dsim *dsim);
+ /* Kill switch: only the 60 Hz mode (mode_valid of the CRTC, debugfs "hz") */
+ extern bool gs101_nur_60hz;
++/* Bluejay booted without an active DSIM link. */
++extern bool gs101_dsim_cold_boot;
+ 
+ /* DECON device (device link DSIM → DECON, hibernation step 4) */
+ struct device *gs101_decon_device(struct drm_crtc *crtc);
+--- a/drivers/gpu/drm/gs101/gs101_dsim.c
++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
+@@ -121,6 +121,8 @@
+ 	GS101_DSIM_ERROR,	/* Init gescheitert */
+ 	GS101_DSIM_ULPS,	/* Runtime-Suspend: ULPS, PLL aus, PHY isoliert (Hibernation) */
+ };
++
++bool gs101_dsim_cold_boot;
+ 
+ static const char * const gs101_dsim_state_name[] = {
+ 	[GS101_DSIM_ADOPTED] = "übernommen",
+@@ -1793,14 +1795,20 @@
+ 	dsim->idle_ip = exynos_get_idle_ip_index(dev_name(dev));
+ 	status1 = readl(dsim->regs + DSIM_LINK_STATUS1);
+ 	ret = gs101_dsim_check_boot(status1, &why);
+-	if (ret)
++	if (ret && !of_machine_is_compatible("google,gs101-bluejay"))
+ 		return dev_err_probe(dev, ret,
+ 			"Bootzustand passt nicht: %s (LINK_STATUS1 0x%08x) - simpledrm bleibt\n",
+ 			why, status1);
+ 
+-	dsim->state = GS101_DSIM_ADOPTED;
+-	/* Check the SMC path: the PHY is on (bootloader), bit 0 stays 1 */
+-	gs101_dsim_phy_power(dsim, true);
++	if (ret) {
++		/* Bluejay may boot with DSIM off. Initialize at atomic enable. */
++		gs101_dsim_cold_boot = true;
++		dsim->state = GS101_DSIM_OFF;
++		dev_info(dev, "DSIM boot state 0x%08x, using cold initialization\n", status1);
++	} else {
++		dsim->state = GS101_DSIM_ADOPTED;
++		gs101_dsim_phy_power(dsim, true);
++	}
+ 
+ 	dev_info(dev, "DSIM0 Version 0x%08x übernommen (Command-Mode), D-PHY %pa, PMU %s, SYSREG %s, TE-pinctrl %s, Init %d/Stopp %d Schritte\n",
+ 		 readl(dsim->regs + DSIM_VERSION), &dsim->dphy_phys,
+--- a/drivers/gpu/drm/gs101/gs101_regs.h
++++ b/drivers/gpu/drm/gs101/gs101_regs.h
+@@ -20,6 +20,8 @@
+ #define DECON_TRIG_CON			0x0030
+ #define  TRIG_CON_HW_TRIG_MASK_DECON	BIT(4)
+ #define  TRIG_CON_HW_TRIG_EN		BIT(0)
++#define  TRIG_CON_SW_TRIG_EN		BIT(8)
++#define  TRIG_CON_SW_TRIG_DET_EN		BIT(1)
+ #define DECON_SHD_REG_UP_REQ		0x0050
+ #define  SHD_REG_UP_REQ_GLOBAL		BIT(31)
+ #define  SHD_REG_UP_REQ_CMP		BIT(20)
+--- a/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
++++ b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
+@@ -488,6 +488,10 @@
+ 	u8 mode = 0;
+ 	ssize_t r1;
+ 	int r2;
++
++	/* Bluejay's cold command path must not issue diagnostic BTA reads. */
++	if (ctx->bluejay)
++		return;
+ 
+ 	r1 = mipi_dsi_dcs_read(ctx->dsi, MIPI_DCS_GET_DISPLAY_ID, id, sizeof(id));
+ 	r2 = mipi_dsi_dcs_get_power_mode(ctx->dsi, &mode);
+@@ -968,7 +972,8 @@
+ 		goto err_vddi;
+ 	ctx->powered = true;
+ 	ctx->on = true;
+-	ctx->adopted = true;
++	/* Bluejay must initialize the panel even when the bootloader left it off. */
++	ctx->adopted = !ctx->bluejay;
+ 	ctx->bl_sent = -1;
+ 	/*
+ 	 * Handover: Android takes the first mode (60 Hz) as the running one
+@@ -1007,8 +1012,10 @@
+ 		goto err_vci;
+ 	}
+ 
+-	scoped_guard(mutex, &ctx->lock)
+-		s6e3fc3_log_state(ctx, "Übernahme");
++	if (ctx->adopted) {
++		scoped_guard(mutex, &ctx->lock)
++			s6e3fc3_log_state(ctx, "Übernahme");
++	}
+ 	return 0;
+ 
+ err_vci:

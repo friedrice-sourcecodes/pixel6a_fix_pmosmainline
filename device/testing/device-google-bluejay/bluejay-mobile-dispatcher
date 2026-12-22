@@ -1,0 +1,24 @@
+#!/bin/sh
+# Track active mobile profiles across the NetworkManager sleep transition.
+set -u
+uuid=${CONNECTION_UUID:-}
+case "$uuid" in ????????-????-????-????-????????????) ;; *) exit 0 ;; esac
+[ "$(nmcli -g connection.type connection show uuid "$uuid" 2>/dev/null)" = gsm ] || exit 0
+record=/run/bluejay-mobile-active
+case "${2:-}" in
+    up)
+        umask 077
+        printf '%s\n' "$uuid" > "$record"
+        ;;
+    pre-down|down)
+        # NetworkManager can deactivate the profile before elogind runs
+        # system-sleep hooks. Keep the record while preparing for sleep.
+        if dbus-send --system --print-reply --dest=org.freedesktop.login1 \
+            /org/freedesktop/login1 org.freedesktop.DBus.Properties.Get \
+            string:org.freedesktop.login1.Manager string:PreparingForSleep 2>/dev/null |
+            grep -q 'boolean true'; then
+            exit 0
+        fi
+        [ "$(cat "$record" 2>/dev/null)" != "$uuid" ] || rm -f "$record"
+        ;;
+esac

@@ -1,0 +1,7 @@
+#!/bin/sh
+helper=/usr/libexec/bluejay-wake-alarm
+# Restrict access to the device's administrative group before granting the capability.
+if [ -f "$helper" ]; then
+    chgrp wheel "$helper" && chmod 0750 "$helper" && setcap cap_wake_alarm=ep "$helper" ||
+        echo "Bluejay: failed to configure wake alarm helper" >&2
+fi

@@ -1,0 +1,43 @@
+#!/usr/bin/python3
+"""Set the bcmdhd Android private suspend mode on the Bluejay WLAN interface.
+
+The driver may reject this command or accept it without applying all firmware
+settings. Verify with driver logs and wake counters on the target device.
+SPDX-License-Identifier: MIT
+"""
+import argparse
+import ctypes
+import fcntl
+import re
+import socket
+import struct
+
+
+class AndroidWifiPrivateCommand(ctypes.Structure):
+    _fields_ = [
+        ("buf", ctypes.c_void_p),
+        ("used_len", ctypes.c_int),
+        ("total_len", ctypes.c_int),
+    ]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("0", "1"))
+    parser.add_argument("--interface", default="wlan0")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", args.interface):
+        parser.error("invalid interface name")
+    # The Android private ioctl ABI uses native pointers and struct ifreq.
+    if ctypes.sizeof(ctypes.c_void_p) != 8:
+        parser.error("this helper requires a 64-bit target")
+    command = ("SETSUSPENDMODE " + args.mode).encode()
+    buffer = ctypes.create_string_buffer(command, 512)
+    private = AndroidWifiPrivateCommand(ctypes.addressof(buffer), len(command) + 1, 512)
+    request = struct.pack("16sP16x", args.interface.encode(), ctypes.addressof(private))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        fcntl.ioctl(sock.fileno(), 0x89F1, request)
+
+
+if __name__ == "__main__":
+    main()

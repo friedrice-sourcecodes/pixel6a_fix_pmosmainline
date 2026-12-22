@@ -3,7 +3,7 @@
 maintainer="team/kde <bribbers@disroot.org>"
 pkgname=kclock
 pkgver=26.08.3
-pkgrel=1
+pkgrel=2
 pkgdesc="Clock app for Plasma Mobile"
 url="https://invent.kde.org/utilities/kclock"
 # armhf blocked by qt6-qtdeclarative
@@ -37,6 +37,15 @@ _repo_url="https://invent.kde.org/utilities/kclock.git"
 source="https://download.kde.org/stable/release-service/$pkgver/src/kclock-$pkgver.tar.xz"
 
 build() {
+	# crossdirect needs the target GCC headers for Kirigami's OpenMP check.
+	if [ "${PMB_CROSS:-}" = crossdirect ] && [ "$CARCH" = aarch64 ]; then
+		for include in /usr/lib/gcc/aarch64-alpine-linux-musl/*/include; do
+			[ -f "$include/omp.h" ] || continue
+			export CFLAGS="${CFLAGS:-} -isystem $include"
+			export CXXFLAGS="${CXXFLAGS:-} -isystem $include"
+			break
+		done
+	fi
 	cmake -B build -G Ninja \
 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DCMAKE_INSTALL_PREFIX=/usr \
@@ -46,12 +55,6 @@ build() {
 
 package() {
 	DESTDIR="$pkgdir" cmake --install build
-	# Bluejay: avoid synchronous PowerDevil wakeup calls blocking the
-	# alarm/timer models. Suspend wakeup is unavailable in this mode.
-	sed -i 's|^Exec=.*/kclockd$|Exec=/usr/bin/kclockd --no-powerdevil|' \
-		"$pkgdir/usr/share/dbus-1/services/org.kde.kclockd.service"
-	sed -i 's|^Exec=kclockd$|Exec=kclockd --no-powerdevil|' \
-		"$pkgdir/etc/xdg/autostart/org.kde.kclockd-autostart.desktop"
 }
 
 sha512sums="

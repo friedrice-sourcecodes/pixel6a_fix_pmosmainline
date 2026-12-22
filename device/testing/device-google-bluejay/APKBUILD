@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
 pkgname=device-google-bluejay
 pkgdesc="Google Pixel 6a"
 pkgver=6
-pkgrel=65
+pkgrel=70
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -25,7 +25,9 @@ depends="
 	firmware-google-bluejay-haptics
 	firmware-google-bluejay-bcmdhd
 	firmware-google-bluejay-bluetooth
-	kclock=26.08.3-r1
+	kclock=26.08.3-r2
+	powerdevil=6.8.4-r2
+	powerdevil-libs=6.8.4-r2
 	libcamera=99990.8.0-r60
 	libcamera-gstreamer=99990.8.0-r60
 	libgpiod
@@ -52,6 +54,12 @@ source="
 	modules-initfs
 	polkit-networkmanager-wheel.rules
 	bluejay-power.start
+	bluejay-deep-mode
+	bluejay-wifi-sleep-mode
+	bluejay-wifi-sleep-hook
+	bluejay-wake-status
+	bluejay-sleep-policy-hook
+	bluejay-mobile-dispatcher
 	bluejay-powerdevilrc
 	bluejay-suspend-policy
 	bluejay-thermal-control
@@ -89,6 +97,13 @@ package() {
 	devicepkg_package $startdir $pkgname
 	install -Dm644 "$srcdir"/bluejay-powerdevilrc "$pkgdir"/etc/xdg/powerdevilrc
 	install -Dm755 "$srcdir"/bluejay-suspend-policy "$pkgdir"/usr/bin/bluejay-suspend-policy
+	install -Dm755 "$srcdir"/bluejay-deep-mode "$pkgdir"/usr/bin/bluejay-deep-mode
+	install -Dm755 "$srcdir"/bluejay-wake-status "$pkgdir"/usr/bin/bluejay-wake-status
+	install -Dm755 "$srcdir"/bluejay-wifi-sleep-mode "$pkgdir"/usr/bin/bluejay-wifi-sleep-mode
+	install -Dm755 "$srcdir"/bluejay-wifi-sleep-hook "$pkgdir"/usr/libexec/elogind/system-sleep/bluejay-wifi-sleep
+	install -Dm755 "$srcdir"/bluejay-sleep-policy-hook "$pkgdir"/usr/libexec/elogind/system-sleep/bluejay-sleep-policy
+	install -Dm755 "$srcdir"/bluejay-mobile-dispatcher "$pkgdir"/usr/lib/NetworkManager/dispatcher.d/90-bluejay-mobile
+	install -Dm755 "$srcdir"/bluejay-mobile-dispatcher "$pkgdir"/etc/NetworkManager/dispatcher.d/pre-down.d/90-bluejay-mobile
 	# OpenRC looks for udevd in /sbin; Alpine installs it in /usr/bin.
 	mkdir -p "$pkgdir/usr/sbin"
 	ln -s ../bin/udevd "$pkgdir/usr/sbin/udevd"
@@ -137,7 +152,14 @@ package() {
 }
 
 sha512sums="
-6a6e5bd58bd86dd4742f956951b84d939f1c553a7035dedf257599bc392e8cc92db2fa152ceeb4aa6919f90959ea3b46878b720094c0a348cad3daa041e41742  bluejay-suspend-policy
+082c53fc4bedceee1c17346ae52b5e67bf35cd5e3c3296c4f53b3af32010060bec4589bcc30de02b7990dafd4276c8fb515466b06a3255a7845b2d06530028d3  bluejay-sleep-policy-hook
+721ad3f544ee55c39303c1ce8f1a43a3bf0d38cf24027db728647535e8993bd006ef55530f872e1167f6dfdbf5f8147442315b966c840e14b5cfdfd06c48f692  bluejay-mobile-dispatcher
+
+a10c9b2f724518bdd5f1a7e1bc50dc12ce1f9d33fd7054b2bb3ee4709f5fc105aaa5fb2587cd855d686f26a5728ce7849686c8108bf1574e04a4b148c5248e5f  bluejay-wifi-sleep-mode
+b7d46db423af3c380da57254b1c4e75d6adf6076beb8f95b0142052d78e067195a01b63b9db7bd590d03ca51e96b311c08a096cacf312010c9ca36fab711a954  bluejay-wifi-sleep-hook
+
+c3922dc03f9616fbf255262cbb790470df41cf5a2659086f75657fcf1a58bec5aa3373b7c0471d9d7e0fb70ad68026a3502705dc1af9fdcd00f4eeb707fe1412  bluejay-deep-mode
+4346ddc85655fcdfa7cf457020c758271fca7d752c3e2bcc9b2a917c6c6d0b462f2d6fbdcf0c4ea3f3b957c76ae2087280c68ae4b399ee6ee5ab8ffc1d39951d  bluejay-suspend-policy
 73d748713007332a0d76a3df25d0e71f8938f2dd6159c620a8f4aee9c7c7c3dbaa6bbe729c18f181dc256de9ab63cd1343b94ab7a5ac97591d6015e702b87f00  bluejay-powerdevilrc
 d6f7d8b009175e05c5166c0deb6929dc6d517bec4573893d6b49671a2402a3f620ea7a07ac9464383eb718fbc4a0d70e0a6379c74738af8f11de08a38dd5ba81  deviceinfo
 ead0af9baaa6f58326754b9dbcde29fc370d5bb47a2ec1d11536c4546d8bca5a4402f04a78542056c15a79ab43eeb6e314db3495edcc921a8f25d45b5e30eee9  99-bluejay-path.sh
@@ -145,7 +167,7 @@ ead0af9baaa6f58326754b9dbcde29fc370d5bb47a2ec1d11536c4546d8bca5a4402f04a78542056
 23fde698f565cf8de46bba2348408df69e73d947095176856964a28e2e292500c512d0335ec32e27ad2c43c7c12a5afde4cf6fe1d8055ed657fc40940ea224f4  kernel-cmdline.conf
 e563e65c314162e5ad5b40cfe37d030915d2684d0fe81a32cba2ffcdd907e2aeb44c89f2d99199f55fdc7ddb7747f2b0bbefb4fcdeafa7f6fac6ac0a169040b6  modules-initfs
 d90d7232f038c4771aafbed1a24692bc077792ec50353fddc08cfcb6545a48d57c3bdfedd8d48e857317a1c670c2eeecae3983ddd827ec3288c1695d4e0d1c52  polkit-networkmanager-wheel.rules
-67f2bee75a5e6e080475a301174564e6074473f89182caedd2f10bf8de45619114f0c262667499659674dbb56ac263ca58204d49be9cbeff49fbeab7ba9577ff  bluejay-power.start
+bb03836e34d0d24f48c6195931d342672f3ccfa8f4b7dccc35e7ce365d9654836b860a3277d58e573fe71b336672ca2a4b5b5df3bef586fbacfdb6029d5344d5  bluejay-power.start
 c8952ccc2eaa5445de24a912447c6b311f057b4c6afa50ebf4946a4b48137e7f54640732da41c8977c5e721c4f99166475431a76db010b39b2d0fa55ac39be9f  bluejay-thermal-control
 b3f364ce3d5f6a419ecdf33203ada58be1b13883d94496b6a91778ccae41354fb3f9607a2d748735e534a57c5ee5b76004f2c643f4a1b0eed78e33377436286d  bluejay-thermal-control.initd
 7bd17ddff1592b86b6d47dea5b58bd4006e3986248330a238174d9bcf0b00c676643a99fe401be0e4cc2da14bcf8e750afe624f53d679c2fa17f0c118e150552  bluejay-bluetooth.initd
@@ -169,4 +191,5 @@ f70b20c32a82cfe9b691dfd3deb551483d198b52cd169bb1d3d6967811a5a673ca341d2d6cc8fd90
 8d0615864c10b90f3a501a099fd4d52b827f91ef129c6965298e0741db23c4a57b78bbdf4b48a5003c1799519b1eb902876579c1c37f309307c9c20b007b67c6  bluejay-volume-keys.initd
 03f11795f0fb78811335e15a6c57f67109476a17a32c34b34e574da5f2a4a84e20a0c3fe965e5bdd96db9d7149b05d745109fa4d1d4bfa1cf17f726afb42b514  90-bluejay-camera.rules
 0e2210f4b84e0a57d3e959885a67af10fa4c523dab30d8ad59c2551bc5d37f1bb8b5bf0af6f01fe5d929774cad2faecdcd7cbadbd9c8a480c043818ed8c1c91d  bluejay-camera.desktop
+f3d827223fd460428d3ddb811d9535226f3d2a0ec503a481907a6f8b515867155fc07d577d7bcf4708606e1e6befb28ef1f6256169468967553a59f1e8d1aeb0  bluejay-wake-status
 "

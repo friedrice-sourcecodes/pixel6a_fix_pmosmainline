@@ -1,0 +1,22 @@
+--- a/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
++++ b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
+@@ -567,6 +567,19 @@
+ 	mipi_dsi_dcs_write_var_seq_multi(&dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+ 					 level >> 8, level & 0xff);
+ 	mipi_dsi_dcs_set_display_on_multi(&dsi);
++	if (ctx->bluejay && !dsi.accum_err) {
++		u8 mode = 0;
++		int ret;
++
++		msleep(20);
++		ret = mipi_dsi_dcs_get_power_mode(ctx->dsi, &mode);
++		if (!ret && !(mode & MIPI_DSI_DCS_POWER_MODE_SLEEP)) {
++			dev_warn(&ctx->dsi->dev, "Bluejay still asleep, retrying sleep-out\n");
++			mipi_dsi_dcs_exit_sleep_mode_multi(&dsi);
++			mipi_dsi_msleep(&dsi, 150);
++			mipi_dsi_dcs_set_display_on_multi(&dsi);
++		}
++	}
+ 	if (dsi.accum_err)
+ 		return dsi.accum_err;
+ 	ctx->bl_sent = level;

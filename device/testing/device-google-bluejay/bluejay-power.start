@@ -12,3 +12,8 @@ for policy in /sys/devices/system/cpu/cpufreq/policy*; do
 	[ -w "$policy/schedutil/down_rate_limit_us" ] && \
 		echo 20000 > "$policy/schedutil/down_rate_limit_us"
 done
+
+# Restore the selected suspend policy after boot.
+if [ -x /usr/bin/bluejay-deep-mode ] && [ -w /sys/power/mem_sleep ]; then
+    /usr/bin/bluejay-deep-mode --boot || :
+fi

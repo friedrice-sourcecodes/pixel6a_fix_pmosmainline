@@ -6,6 +6,48 @@ case "${1:---status}" in
         for f in /sys/power/state /sys/power/mem_sleep /sys/power/suspend_stats/success /sys/power/suspend_stats/fail; do
             if [ -r "$f" ]; then printf '%s: ' "$f"; cat "$f"; fi
         done
+        for f in /sys/module/exynos_pmu/parameters/gs101_deep \
+            /sys/module/exynos_pmu/parameters/gs101_deep_zahl \
+            /sys/module/exynos_pmu/parameters/gs101_deep_frueh \
+            /sys/module/exynos_pmu/parameters/gs101_deep_fehler \
+            /sys/class/rtc/rtc0/device/power/wakeup; do
+            if [ -r "$f" ]; then printf '%s: ' "$f"; cat "$f"; fi
+        done
+        if [ -r /sys/power/pm_wakeup_irq ]; then
+            irq=$(cat /sys/power/pm_wakeup_irq)
+            case "$irq" in
+                ''|*[!0-9]*) ;;
+                *)
+                    printf 'Last wake IRQ: %s' "$irq"
+                    if [ -r "/sys/kernel/irq/$irq/actions" ]; then
+                        printf ' '
+                        cat "/sys/kernel/irq/$irq/actions"
+                    else
+                        echo
+                    fi
+                    ;;
+            esac
+        fi
+        if [ -e /run/bluejay-wifi-sleep-mode ]; then
+            echo 'Wi-Fi active-mode restoration pending'
+        fi
+        # CLOCK_REALTIME_ALARM is clockid 8. A PowerDevil timer with
+        # clockid 0 can expire while awake but cannot wake the system.
+        for p in /proc/[0-9]*; do
+            [ -r "$p/comm" ] || continue
+            IFS= read -r name < "$p/comm" || continue
+            case "$name" in
+                kclockd) printf 'kclockd: '; tr '\000' ' ' < "$p/cmdline"; echo ;;
+                org_kde_powerde*)
+                    for f in "$p"/fdinfo/*; do
+                        [ -r "$f" ] || continue
+                        if grep -q '^clockid:' "$f" 2>/dev/null; then
+                            printf 'PowerDevil timer %s: ' "$f"
+                            grep '^clockid:' "$f" || :
+                        fi
+                    done ;;
+            esac
+        done
         if command -v rc-service >/dev/null 2>&1; then
             rc-service elogind status || :
         fi
