@@ -14,7 +14,7 @@ license="GPL-2.0-only"
 options="!strip !check !tracedeps pmb:cross-native pmb:kconfigcheck-community"
 makedepends="
 	bison
-	clang
+	clang23
 	elfutils-dev
 	findutils
 	flex
@@ -80,6 +80,10 @@ _haptics_dir="$srcdir/cs40l26-bluejay"
 _outdir=".output"
 
 prepare() {
+	clang --version | grep -q 'clang version 23\.' || {
+		echo "Bluejay r335 requires Clang 23" >&2
+		return 1
+	}
 	default_prepare
 	patch -d "$_bcmdhd_dir" -p1 < "$srcdir/bcmdhd-prepare-suspend.diff"
 	mkdir -p "$_haptics_dir"

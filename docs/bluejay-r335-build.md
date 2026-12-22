@@ -20,7 +20,9 @@ is required when switching builds. Back up the active boot and vendor_boot
 partitions before flashing.
 
 The test device previously used a manually assembled r335 boot image with
-Clang 23.1.7. The repository retains the current Bluejay fixes and configuration,
+Clang 23.1.7. The package selects Clang 23 and checks the major version.
+Alpine edge may supply a newer 23.x release, so check `clang --version`
+when exact compiler matching is required. The repository retains the current Bluejay fixes and configuration,
 which may differ from that binary. Record the compiler version and verify
 `uname -r`, module loading, display, camera, modem and suspend after installation.
 The package is not yet verified by a clean build and boot from this revision.
