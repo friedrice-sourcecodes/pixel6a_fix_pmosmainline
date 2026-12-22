@@ -1,0 +1,13 @@
+--- a/src/kclockd/main.cpp
++++ b/src/kclockd/main.cpp
+@@ -37,6 +37,10 @@
+ 
+ int main(int argc, char *argv[])
+ {
++    // The daemon has no windows. Avoid connecting to a stalled Xwayland server.
++    qunsetenv("DISPLAY");
++    qunsetenv("XAUTHORITY");
++    qputenv("QT_QPA_PLATFORM", "offscreen");
+     QApplication::setDesktopSettingsAware(false);
+     QApplication app(argc, argv);
+ 

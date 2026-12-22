@@ -37,7 +37,7 @@ def main():
         if changed:
             session.emit_signal(None, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
                                 GLib.Variant("(sa{sv}as)", (NAME, changed, [])))
-        return GLib.SOURCE_CONTINUE
+        return GLib.SOURCE_REMOVE
     def method(_bus, _sender, _path, _iface, name, args, invocation):
         value = args.unpack()[0]
         ok = True

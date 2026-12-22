@@ -1,0 +1,25 @@
+--- a/src/kclock/main.cpp
++++ b/src/kclock/main.cpp
+@@ -36,6 +36,12 @@
+ 
+ int main(int argc, char *argv[])
+ {
++    // Avoid X11 connections from multimedia and dialogs in a Wayland session.
++    if (qEnvironmentVariableIsSet("WAYLAND_DISPLAY")) {
++        qunsetenv("DISPLAY");
++        qunsetenv("XAUTHORITY");
++        qputenv("QT_QPA_PLATFORM", "wayland");
++    }
+     QApplication app(argc, argv);
+ 
+     KLocalizedString::setApplicationDomain("kclock");
+--- a/src/kclock/qml/components/SoundPickerPage.qml
++++ b/src/kclock/qml/components/SoundPickerPage.qml
+@@ -161,6 +161,7 @@
+         // select file dialog
+         FileDialog {
+             id: fileDialog
++            options: FileDialog.DontUseNativeDialog
+             title: i18n("Choose an audio")
+             currentFolder: StandardPaths.standardLocations(StandardPaths.MusicLocation)[0]
+             onAccepted: {

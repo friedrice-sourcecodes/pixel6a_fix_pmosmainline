@@ -75,6 +75,7 @@ def main():
     bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
     claimed = False
     blanked = False
+    last_error = None
     shade = None
     cached_output = None
     output_checked = 0.0
@@ -105,7 +106,7 @@ def main():
         if r.returncode:
             return None
         outputs = [o for o in json.loads(r.stdout).get("outputs", []) if o.get("enabled")]
-        return outputs[0] if len(outputs) == 1 and outputs[0].get("name") == "Unknown-1" else None
+        return outputs[0] if len(outputs) == 1 and outputs[0].get("name") in ("Unknown-1", "DSI-1") else None
 
     def power(on):
         return doctor("--dpms", "on" if on else "off").returncode == 0
@@ -184,7 +185,7 @@ def main():
             shade = None
 
     def poll():
-        nonlocal claimed, blanked, shade, cached_output, output_checked
+        nonlocal claimed, blanked, shade, cached_output, output_checked, last_error
         near = False
         try:
             sync_brightness_marker(brightness_enabled())
@@ -214,12 +215,18 @@ def main():
             elif blanked or shade is not None:
                 print("Call proximity: far, restoring screen", flush=True)
                 restore_screen()
-        except (GLib.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
+        except (GLib.Error, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            message = str(error)
+            if message != last_error:
+                print("Display policy error:", message, flush=True)
+                last_error = message
             release()
             try:
                 restore_screen()
             except (OSError, subprocess.SubprocessError):
                 pass
+        else:
+            last_error = None
         return GLib.SOURCE_CONTINUE
 
     def shutdown(*_args):
