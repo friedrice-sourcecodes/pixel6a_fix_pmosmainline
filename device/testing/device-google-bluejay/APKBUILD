@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
 pkgname=device-google-bluejay
 pkgdesc="Google Pixel 6a"
 pkgver=6
-pkgrel=64
+pkgrel=65
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -52,6 +52,8 @@ source="
 	modules-initfs
 	polkit-networkmanager-wheel.rules
 	bluejay-power.start
+	bluejay-powerdevilrc
+	bluejay-suspend-policy
 	bluejay-thermal-control
 	bluejay-thermal-control.initd
 	bluejay-bluetooth.initd
@@ -85,6 +87,8 @@ package() {
 	install -Dm755 "$srcdir"/bluejay-apk-keys "$pkgdir"/usr/libexec/bluejay-apk-keys
 	install -Dm644 "$srcdir"/99-bluejay-path.sh "$pkgdir"/etc/profile.d/99-bluejay-path.sh
 	devicepkg_package $startdir $pkgname
+	install -Dm644 "$srcdir"/bluejay-powerdevilrc "$pkgdir"/etc/xdg/powerdevilrc
+	install -Dm755 "$srcdir"/bluejay-suspend-policy "$pkgdir"/usr/bin/bluejay-suspend-policy
 	# OpenRC looks for udevd in /sbin; Alpine installs it in /usr/bin.
 	mkdir -p "$pkgdir/usr/sbin"
 	ln -s ../bin/udevd "$pkgdir/usr/sbin/udevd"
@@ -133,10 +137,12 @@ package() {
 }
 
 sha512sums="
+6a6e5bd58bd86dd4742f956951b84d939f1c553a7035dedf257599bc392e8cc92db2fa152ceeb4aa6919f90959ea3b46878b720094c0a348cad3daa041e41742  bluejay-suspend-policy
+73d748713007332a0d76a3df25d0e71f8938f2dd6159c620a8f4aee9c7c7c3dbaa6bbe729c18f181dc256de9ab63cd1343b94ab7a5ac97591d6015e702b87f00  bluejay-powerdevilrc
 d6f7d8b009175e05c5166c0deb6929dc6d517bec4573893d6b49671a2402a3f620ea7a07ac9464383eb718fbc4a0d70e0a6379c74738af8f11de08a38dd5ba81  deviceinfo
 ead0af9baaa6f58326754b9dbcde29fc370d5bb47a2ec1d11536c4546d8bca5a4402f04a78542056c15a79ab43eeb6e314db3495edcc921a8f25d45b5e30eee9  99-bluejay-path.sh
 0782ca74f4229ee08b23ebbd85a3c6235c93a19b0dd0059e37c3a67480d89cc84cc70ce4d62c5c152c58bc30e3877d871ae5251e2a53286245bfdf8695c694fb  bluejay-apk-keys
-f645f00692ff1a39cfce736d8109d72c5e53eee9fc8bad2e453440be43b7472b9b3311a485b531f0fc9698f3186dbfd7b0c40fc55308b105a9ab26e9cf5c377a  kernel-cmdline.conf
+23fde698f565cf8de46bba2348408df69e73d947095176856964a28e2e292500c512d0335ec32e27ad2c43c7c12a5afde4cf6fe1d8055ed657fc40940ea224f4  kernel-cmdline.conf
 e563e65c314162e5ad5b40cfe37d030915d2684d0fe81a32cba2ffcdd907e2aeb44c89f2d99199f55fdc7ddb7747f2b0bbefb4fcdeafa7f6fac6ac0a169040b6  modules-initfs
 d90d7232f038c4771aafbed1a24692bc077792ec50353fddc08cfcb6545a48d57c3bdfedd8d48e857317a1c670c2eeecae3983ddd827ec3288c1695d4e0d1c52  polkit-networkmanager-wheel.rules
 67f2bee75a5e6e080475a301174564e6074473f89182caedd2f10bf8de45619114f0c262667499659674dbb56ac263ca58204d49be9cbeff49fbeab7ba9577ff  bluejay-power.start

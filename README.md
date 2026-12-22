@@ -64,6 +64,10 @@ python3 tools/bluejay/stage-firmware.py /path/to/your/extracted/bluejay-firmware
 | GNSS | BCM47765 제어와 Android GNSS 런타임, GeoClue 연결을 실험했습니다. 원시 측정 콜백과 위치 고정은 아직 확인하지 못했습니다. 기본 설치에서 GNSS 서비스는 활성화하지 않습니다. |
 | 전력 / 기타 | 열 제어, 충전 용량 정보, 진동, 플래시라이트, USB 역할 전환 관련 코드를 추가했습니다. 깊은 절전과 충전 중 USB 호스트 동작은 추가 검증이 필요합니다. 지문은 보류했습니다. |
 
+## 절전 설정
+
+화면 꺼짐 이후 유휴 절전을 위한 기본값을 추가했습니다. 기존 계정은 `bluejay-suspend-policy --apply` 실행 후 다시 로그인하세요. [절전 설정과 확인 방법](docs/bluejay-suspend.md)을 참고하세요.
+
 ## 기기별 비공개 데이터
 
 기본 화면과 시스템 이미지를 빌드하는 것과 모든 주변 장치가 동작하는 것은 별개입니다. 특히 모뎀, 센서와 스피커 보정은 기기별 파일이 필요합니다.

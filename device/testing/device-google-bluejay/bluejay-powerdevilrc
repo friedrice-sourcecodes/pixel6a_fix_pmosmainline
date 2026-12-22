@@ -1,0 +1,27 @@
+# Bluejay defaults. User PowerDevil settings take precedence.
+[AC][Display]
+TurnOffDisplayWhenIdle=true
+TurnOffDisplayIdleTimeoutSec=600
+
+[AC][SuspendAndShutdown]
+AutoSuspendAction=1
+AutoSuspendIdleTimeoutSec=900
+SleepMode=1
+
+[Battery][Display]
+TurnOffDisplayWhenIdle=true
+TurnOffDisplayIdleTimeoutSec=60
+
+[Battery][SuspendAndShutdown]
+AutoSuspendAction=1
+AutoSuspendIdleTimeoutSec=120
+SleepMode=1
+
+[LowBattery][Display]
+TurnOffDisplayWhenIdle=true
+TurnOffDisplayIdleTimeoutSec=30
+
+[LowBattery][SuspendAndShutdown]
+AutoSuspendAction=1
+AutoSuspendIdleTimeoutSec=90
+SleepMode=1

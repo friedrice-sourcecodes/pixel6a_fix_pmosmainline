@@ -1,0 +1,41 @@
+#!/bin/sh
+# Run as the Plasma user. PowerDevil controls idle suspend and honors inhibitors.
+set -eu
+case "${1:---status}" in
+    --status)
+        for f in /sys/power/state /sys/power/mem_sleep /sys/power/suspend_stats/success /sys/power/suspend_stats/fail; do
+            if [ -r "$f" ]; then printf '%s: ' "$f"; cat "$f"; fi
+        done
+        if command -v rc-service >/dev/null 2>&1; then
+            rc-service elogind status || :
+        fi
+        if command -v dbus-send >/dev/null 2>&1; then
+            dbus-send --system --print-reply --dest=org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager.CanSuspend 2>/dev/null || :
+        fi
+        if command -v kreadconfig6 >/dev/null 2>&1; then
+            for profile in AC Battery LowBattery; do
+                printf '%s action=' "$profile"
+                kreadconfig6 --file powerdevilrc --group "$profile" --group SuspendAndShutdown --key AutoSuspendAction --default unset
+                printf '%s timeout=' "$profile"
+                kreadconfig6 --file powerdevilrc --group "$profile" --group SuspendAndShutdown --key AutoSuspendIdleTimeoutSec --default unset
+            done
+        fi
+        ;;
+    --apply)
+        command -v kwriteconfig6 >/dev/null 2>&1 || { echo "kwriteconfig6 is required" >&2; exit 1; }
+        cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
+        mkdir -p "$cfg"
+        if [ -f "$cfg/powerdevilrc" ] && [ ! -e "$cfg/powerdevilrc.bluejay-before" ]; then
+            cp -p "$cfg/powerdevilrc" "$cfg/powerdevilrc.bluejay-before"
+        fi
+        for pair in AC:900 Battery:120 LowBattery:90; do
+            profile=${pair%:*}
+            timeout=${pair#*:}
+            kwriteconfig6 --file powerdevilrc --group "$profile" --group SuspendAndShutdown --key AutoSuspendAction 1
+            kwriteconfig6 --file powerdevilrc --group "$profile" --group SuspendAndShutdown --key AutoSuspendIdleTimeoutSec "$timeout"
+            kwriteconfig6 --file powerdevilrc --group "$profile" --group SuspendAndShutdown --key SleepMode 1
+        done
+        echo "Settings saved. Log out and back in to reload PowerDevil."
+        ;;
+    *) echo "Usage: bluejay-suspend-policy [--status|--apply]" >&2; exit 2 ;;
+esac
